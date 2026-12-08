@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, fields, is_dataclass
-from typing import Any
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 __all__ = [
     "ActorCrewRole",
@@ -30,6 +30,7 @@ __all__ = [
     "ActorFrame",
     "ActorLocomotion",
     "ActorState",
+    "ActionResult",
     "ActorVitals",
     "AnnunciatorState",
     "Availability",
@@ -47,6 +48,8 @@ __all__ = [
     "Gauge",
     "MasterMode",
     "TelemetryFrame",
+    "TriggerableAction",
+    "TriggerGameActionStatus",
     "TurretFrame",
     "VehicleAnnunciators",
     "VehicleDoors",
@@ -189,6 +192,19 @@ class GameEventType:
     ACTOR_LEAVE_SEAT = "GAME_EVENT_TYPE_ACTOR_LEAVE_SEAT"
     ACTOR_RESPAWN = "GAME_EVENT_TYPE_ACTOR_RESPAWN"
     ACTOR_DOWNED = "GAME_EVENT_TYPE_ACTOR_DOWNED"
+
+
+class TriggerGameActionStatus:
+    """Values for :attr:`ActionResult.status` (5.0+ ``TriggerGameAction``)."""
+
+    UNSPECIFIED = "TRIGGER_GAME_ACTION_STATUS_UNSPECIFIED"
+    OK = "TRIGGER_GAME_ACTION_STATUS_OK"
+    UNKNOWN_ACTION = "TRIGGER_GAME_ACTION_STATUS_UNKNOWN_ACTION"
+    MAP_INACTIVE = "TRIGGER_GAME_ACTION_STATUS_MAP_INACTIVE"
+    RATE_LIMITED = "TRIGGER_GAME_ACTION_STATUS_RATE_LIMITED"
+    FAILED = "TRIGGER_GAME_ACTION_STATUS_FAILED"
+    HOLD_NOT_ALLOWED = "TRIGGER_GAME_ACTION_STATUS_HOLD_NOT_ALLOWED"
+    FILTERED = "TRIGGER_GAME_ACTION_STATUS_FILTERED"
 
 
 # ---------------------------------------------------------------------------
@@ -546,6 +562,27 @@ class TurretFrame:
 
 
 @dataclass
+class TriggerableAction:
+    """One allowlisted action from ``ListTriggerableActions`` (5.0+). Provisional."""
+
+    action_name: str | None = None
+    category: str | None = None
+    holdable: bool | None = None
+
+
+@dataclass
+class ActionResult:
+    """Result of ``TriggerGameAction`` (5.0+). Provisional."""
+
+    status: str | None = None
+    message: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.status == TriggerGameActionStatus.OK
+
+
+@dataclass
 class TelemetryFrame:
     """One full snapshot from the telemetry stream. Provisional.
 
@@ -560,6 +597,8 @@ class TelemetryFrame:
     events: EventsFrame | None = None
     force_feedback: ForceFeedbackFrame | None = None
     turret: TurretFrame | None = None
+    #: Top-level protobuf tags the decoder did not recognise. Empty on mock frames.
+    unknown_fields: dict[int, Any] = field(default_factory=dict)
 
     def to_dict(self, *, drop_none: bool = True) -> dict[str, Any]:
         """Convert to nested plain dicts/lists.
@@ -571,11 +610,20 @@ class TelemetryFrame:
         assert isinstance(result, dict)
         return result
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> TelemetryFrame:
+        """Build a frame from :meth:`to_dict` output. Unknown keys are ignored."""
+        if not data:
+            return cls()
+        return _from_dict(cls, data)
+
 
 def _to_plain(value: Any, *, drop_none: bool) -> Any:
     if is_dataclass(value) and not isinstance(value, type):
         out: dict[str, Any] = {}
         for f in fields(value):
+            if f.name == "unknown_fields":
+                continue
             v = getattr(value, f.name)
             if v is None and drop_none:
                 continue
@@ -583,4 +631,30 @@ def _to_plain(value: Any, *, drop_none: bool) -> Any:
         return out
     if isinstance(value, (list, tuple)):
         return [_to_plain(v, drop_none=drop_none) for v in value]
+    return value
+
+
+def _from_dict(cls: type, data: dict[str, Any]) -> Any:
+    hints = get_type_hints(cls)
+    kwargs: dict[str, Any] = {}
+    for f in fields(cls):
+        if f.name not in data or f.name == "unknown_fields":
+            continue
+        kwargs[f.name] = _convert(hints.get(f.name, Any), data[f.name])
+    return cls(**kwargs)
+
+
+def _convert(typ: Any, value: Any) -> Any:
+    if value is None:
+        return None
+    origin = get_origin(typ)
+    if origin in (Union, getattr(__import__("types"), "UnionType", Union)):
+        args = [a for a in get_args(typ) if a is not type(None)]
+        if len(args) == 1:
+            return _convert(args[0], value)
+    if origin in (list, tuple):
+        inner = get_args(typ)[0] if get_args(typ) else Any
+        return [_convert(inner, v) for v in value]
+    if isinstance(typ, type) and is_dataclass(typ) and isinstance(value, dict):
+        return _from_dict(typ, value)
     return value
