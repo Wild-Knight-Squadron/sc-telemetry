@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sc-telemetry"
+version = "0.0.1"
+description = "Unofficial Python client for the Star Citizen local telemetry gRPC service (early development)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Wild Knight Squadron" }]
+keywords = ["star-citizen", "telemetry", "grpc", "mfd"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Games/Entertainment",
+]
+dependencies = []
+
+[project.optional-dependencies]
+grpc = ["grpcio>=1.60", "protobuf>=4.25"]
+
+[project.urls]
+Homepage = "https://github.com/Wild-Knight-Squadron/sc-telemetry"
+Repository = "https://github.com/Wild-Knight-Squadron/sc-telemetry"
+Issues = "https://github.com/Wild-Knight-Squadron/sc-telemetry/issues"
+Changelog = "https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sc_telemetry"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/tests",
+  "/README.md",
+  "/LICENSE",
+  "/CHANGELOG.md",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
