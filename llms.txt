@@ -1,0 +1,52 @@
+# sc-telemetry
+
+> Unofficial Python client for Star Citizen's local telemetry gRPC service (`sc.game.telemetry.v1.GameTelemetryService`). Not affiliated with Cloud Imperium Games. Do not commit CIG `.proto` files.
+
+The library talks to `127.0.0.1:2942` after the player spawns. 4.10 LIVE is read-only. 5.0 optionally adds `TriggerGameAction` behind `enable_actions=True`.
+
+## Start here
+
+- [AGENTS.md](AGENTS.md): rules and pitfalls for coding agents
+- [README.md](README.md): install, 30-second client, enabling, CLI
+- [docs/index.md](docs/index.md): documentation map
+- [llms-full.txt](llms-full.txt): concatenated docs for ingestion
+
+## Docs
+
+- [docs/getting-started.md](docs/getting-started.md)
+- [docs/enabling.md](docs/enabling.md)
+- [docs/concepts.md](docs/concepts.md): snapshots, proto3 presence, FLT_MAX, seat lag, units
+- [docs/field-reference.md](docs/field-reference.md)
+- [docs/cli.md](docs/cli.md)
+- [docs/recording.md](docs/recording.md)
+- [docs/errors.md](docs/errors.md)
+- [docs/actions.md](docs/actions.md)
+- [docs/testing.md](docs/testing.md)
+- [docs/troubleshooting.md](docs/troubleshooting.md)
+- [docs/faq.md](docs/faq.md)
+
+## Examples
+
+- [examples/README.md](examples/README.md)
+- [examples/print_vitals.py](examples/print_vitals.py)
+- [examples/low_vitals_alert.py](examples/low_vitals_alert.py)
+- [examples/ship_status_panel.py](examples/ship_status_panel.py)
+- [examples/mfd_page.py](examples/mfd_page.py)
+- [examples/async_debounced_annunciators.py](examples/async_debounced_annunciators.py)
+- [examples/record_and_analyze.py](examples/record_and_analyze.py)
+- [examples/action_trigger.py](examples/action_trigger.py)
+- [examples/seat_and_ship_changes.py](examples/seat_and_ship_changes.py)
+
+## API
+
+- `TelemetryClient` / `AsyncTelemetryClient` — gRPC stream, reconnect, skip bad frames
+- `TelemetryConfig` — host, port, passphrase, `enable_actions`, reconnect
+- `mock_stream` / `MockTelemetryServer` — no game
+- `is_seated` / `in_vehicle` / `OccupancyTracker` / `HoldDebouncer`
+- `RecordingWriter` / `iter_recording` / `redact_frame`
+- Models in `sc_telemetry.models` (provisional)
+
+## Optional
+
+- [CHANGELOG.md](CHANGELOG.md)
+- [CLAUDE.md](CLAUDE.md) — points at AGENTS.md

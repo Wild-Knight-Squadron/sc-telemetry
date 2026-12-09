@@ -35,6 +35,24 @@ jobs:
       - run: pip install -e ".[grpc]" pytest
       - run: pytest -q
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[grpc]" pytest
+      - name: Cookbook examples against mock stream / mock gRPC server
+        run: pytest -q tests/test_examples.py
+      - name: Relative Markdown links
+        run: pytest -q tests/test_docs_links.py
+      - name: Generated field-reference and llms-full stay in sync
+        run: |
+          python scripts/gen_field_ref.py
+          python scripts/gen_llms_full.py
+          git diff --exit-code -- docs/field-reference.md llms-full.txt
+
   build:
     runs-on: ubuntu-latest
     steps:

@@ -45,7 +45,15 @@ def _grpc():
 
 
 class AsyncTelemetryClient:
-    """Async counterpart of :class:`~sc_telemetry.client.TelemetryClient`."""
+    """Asyncio counterpart of :class:`~sc_telemetry.client.TelemetryClient`.
+
+    Same reconnect, decode-skip, and opt-in action behaviour as the sync
+    client. Use ``async with`` / ``async for``::
+
+        async with AsyncTelemetryClient() as client:
+            async for frame in client.stream():
+                print(frame.actor)
+    """
 
     def __init__(self, config: TelemetryConfig | None = None, **overrides: Any) -> None:
         if config is None:
@@ -115,6 +123,11 @@ class AsyncTelemetryClient:
     async def stream(
         self, *, reconnect: bool | None = None, count: int | None = None
     ) -> AsyncIterator[TelemetryFrame]:
+        """Yield frames from the live stream (async).
+
+        Same reconnect / decode-skip behaviour as
+        :meth:`sc_telemetry.client.TelemetryClient.stream`.
+        """
         grpc, _grpc_aio = _grpc()
         self._stop = False
         await self.connect()

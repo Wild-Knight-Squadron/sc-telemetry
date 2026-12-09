@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Markdown docs under `docs/` (getting started, enabling, concepts,
+  generated field reference, CLI, recording, errors, actions, testing,
+  troubleshooting, FAQ).
+- Cookbook examples: vitals HUD, low-vitals alert, ship status panel,
+  headless MFD skeleton, async debounced annunciators, record/analyze,
+  5.0 action trigger, seat/ship change detection.
+- AI-tool files: `AGENTS.md`, `llms.txt`, `llms-full.txt`, `CLAUDE.md`,
+  `.cursor/rules`.
+- CI runs the cookbook examples against the mock stream / mock gRPC
+  server and checks relative Markdown links.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

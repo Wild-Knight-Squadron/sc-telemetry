@@ -75,7 +75,14 @@ def _is_actions_missing(exc: BaseException) -> bool:
 
 
 class TelemetryClient:
-    """Sync client for ``GameTelemetryService``.
+    """Synchronous client for ``sc.game.telemetry.v1.GameTelemetryService``.
+
+    Connects over plaintext gRPC to ``127.0.0.1:2942`` by default. Frames
+    start **after spawn**. The RPC ends when the game exits; :meth:`stream`
+    reconnects with exponential backoff unless ``reconnect=False``.
+
+    Undecodable protobuf blobs are skipped (see :attr:`decode_errors`) so a
+    bad frame does not trigger a reconnect loop.
 
     Iteration::
 
@@ -88,6 +95,9 @@ class TelemetryClient:
         client = TelemetryClient()
         client.on_snapshot(print)
         client.run()
+
+    Action RPCs (5.0 only) require ``TelemetryConfig(enable_actions=True)``.
+    On 4.10 LIVE they raise :class:`~sc_telemetry.exceptions.ActionsUnsupported`.
     """
 
     def __init__(
@@ -117,12 +127,14 @@ class TelemetryClient:
     # -- lifecycle ----------------------------------------------------------
 
     def connect(self) -> None:
+        """Open a plaintext channel to :attr:`TelemetryConfig.target`."""
         grpc = _grpc()
         if self._channel is not None:
             return
         self._channel = grpc.insecure_channel(self.config.target)
 
     def close(self) -> None:
+        """Close the gRPC channel if open."""
         if self._channel is not None:
             self._channel.close()
             self._channel = None
@@ -135,23 +147,29 @@ class TelemetryClient:
         self.close()
 
     def stop(self) -> None:
+        """Ask :meth:`stream` / :meth:`run` to exit after the current frame."""
         self._stop = True
 
     # -- callbacks ----------------------------------------------------------
 
     def on_snapshot(self, callback: OnSnapshot) -> None:
+        """Register ``callback(frame)`` for every decoded snapshot."""
         self._snapshot_cbs.append(callback)
 
     def on_event(self, callback: OnEvent) -> None:
+        """Register ``callback(event, frame)`` for each :class:`GameEvent`."""
         self._event_cbs.append(callback)
 
     def on_connect(self, callback: OnStatus) -> None:
+        """Register ``callback(reason)`` when a stream RPC is about to start."""
         self._connect_cbs.append(callback)
 
     def on_disconnect(self, callback: OnStatus) -> None:
+        """Register ``callback(reason)`` when the stream ends before reconnect."""
         self._disconnect_cbs.append(callback)
 
     def on_decode_error(self, callback: OnDecodeError) -> None:
+        """Register ``callback(exc, raw_bytes)`` when a frame fails to decode."""
         self._decode_error_cbs.append(callback)
 
     def _notify_snapshots(self, frame: TelemetryFrame) -> None:
@@ -243,6 +261,7 @@ class TelemetryClient:
         return self._actions_ok
 
     def list_actions(self) -> list[TriggerableAction]:
+        """Return allowlisted 5.0 actions. Raises if actions are off or missing."""
         self._require_actions()
         grpc = _grpc()
         self.connect()
@@ -264,6 +283,7 @@ class TelemetryClient:
         return list(actions)
 
     def trigger(self, action_name: str, hold_ms: int | None = None) -> ActionResult:
+        """Fire a 5.0 ``TriggerGameAction``. This is a real gameplay input."""
         self._require_actions()
         if not action_name:
             raise ValueError("action_name is required")

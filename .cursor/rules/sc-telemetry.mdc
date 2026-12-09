@@ -1,0 +1,6 @@
+---
+description: sc-telemetry library conventions for agents
+alwaysApply: true
+---
+
+Follow [AGENTS.md](../../AGENTS.md) at the repository root. Do not commit CIG `.proto` files or generated stubs. Do not tag or publish to PyPI unless a human asks. Keep telemetry examples on `127.0.0.1`.

@@ -1,6 +1,14 @@
-"""sc-telemetry: unofficial Python client for Star Citizen's local telemetry service.
+"""Unofficial Python client for Star Citizen's local telemetry gRPC service.
 
-Early development. Not affiliated with or endorsed by Cloud Imperium Games.
+Not affiliated with, endorsed by, or sponsored by Cloud Imperium Games or
+Roberts Space Industries. *Star Citizen* is a trademark of Cloud Imperium
+Rights LLC.
+
+Canonical imports::
+
+    from sc_telemetry import TelemetryClient, TelemetryConfig, is_seated
+
+See ``AGENTS.md`` and ``docs/`` for presence semantics, units, and pitfalls.
 """
 
 from .aio import AsyncTelemetryClient
@@ -17,13 +25,17 @@ from .grpc_mock import MockTelemetryServer
 from .mock import SCENARIO_LENGTH, mock_stream, sample_frame
 from .models import (
     ActionResult,
+    ActorCrewRole,
     ActorEnvironment,
     ActorFrame,
+    ActorLocomotion,
     ActorState,
     ActorVitals,
+    AnnunciatorState,
     EventsFrame,
     ForceFeedbackFrame,
     GameEvent,
+    GameEventType,
     Gauge,
     TelemetryFrame,
     TriggerableAction,
@@ -37,7 +49,14 @@ from .models import (
     short_enum_label,
     strip_entity_id,
 )
-from .record import RecordingWriter, iter_recording, redact_frame, replay_frames
+from .record import (
+    RECORDING_VERSION,
+    RecordingWriter,
+    iter_recording,
+    paced_replay,
+    redact_frame,
+    replay_frames,
+)
 from .tracking import HoldDebouncer, OccupancyTracker, in_vehicle, is_seated
 
 __version__ = "0.2.0"
@@ -49,18 +68,23 @@ __all__ = [
     "ActionResult",
     "ActionsDisabled",
     "ActionsUnsupported",
+    "ActorCrewRole",
     "ActorEnvironment",
     "ActorFrame",
+    "ActorLocomotion",
     "ActorState",
     "ActorVitals",
+    "AnnunciatorState",
     "AsyncTelemetryClient",
     "EventsFrame",
     "ForceFeedbackFrame",
     "GameEvent",
+    "GameEventType",
     "Gauge",
     "HoldDebouncer",
     "MockTelemetryServer",
     "OccupancyTracker",
+    "RECORDING_VERSION",
     "RecordingWriter",
     "SchemaNotFound",
     "TelemetryClient",
@@ -81,6 +105,7 @@ __all__ = [
     "is_seated",
     "iter_recording",
     "mock_stream",
+    "paced_replay",
     "redact_frame",
     "replay_frames",
     "sample_frame",
