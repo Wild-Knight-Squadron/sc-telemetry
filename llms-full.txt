@@ -1,0 +1,1467 @@
+# sc-telemetry (full docs for AI tools)
+Unofficial Python client for Star Citizen's local telemetry gRPC service. Concatenated from README, AGENTS.md, docs/, examples/, and CHANGELOG. Do not commit CIG .proto files.
+
+
+<!-- README.md -->
+
+# sc-telemetry
+
+**Unofficial** Python client for Star Citizen's **local telemetry gRPC
+service** (`sc.game.telemetry.v1.GameTelemetryService`). Use it to build
+touch-screen MFD panels and other local tools that read player and ship
+state from the running game.
+
+This project is **not affiliated with, endorsed by, or sponsored by**
+Cloud Imperium Games or Roberts Space Industries. *Star Citizen* is a
+trademark of Cloud Imperium Rights LLC. CIG has not published official
+docs for this API. All field names and units are **provisional**.
+
+The library **does not ship** CIG `.proto` files or generated stubs. It
+decodes the wire format in pure Python. Do not commit descriptors extracted
+from `StarCitizen.exe`.
+
+> **Status: 0.2.0** — tested against 4.10.3 LIVE on Linux/Wine (on foot and
+> Gladius). Python 3.10+.
+
+## Install
+
+```bash
+pip install "sc-telemetry[grpc]"   # live game, CLI, mock gRPC server
+```
+
+From a clone:
+
+```bash
+pip install -e ".[dev,grpc]"
+```
+
+The core (models + `mock_stream`) has no runtime dependencies. The `grpc`
+extra is required to talk to the game.
+
+## 30-second quick start
+
+Frames start **after you spawn**, not at the menu. Default
+`127.0.0.1:2942`.
+
+Sync:
+
+```python
+from sc_telemetry import TelemetryClient, is_seated
+
+with TelemetryClient() as client:
+    for frame in client.stream():
+        vitals = frame.actor.vitals if frame.actor else None
+        if vitals and vitals.health:
+            print("hp", vitals.health.current, "seated", is_seated(frame))
+```
+
+Async:
+
+```python
+import asyncio
+from sc_telemetry import AsyncTelemetryClient
+
+
+async def main():
+    async with AsyncTelemetryClient() as client:
+        async for frame in client.stream():
+            print(frame.to_dict())
+
+
+asyncio.run(main())
+```
+
+Without the game:
+
+```bash
+sc-telemetry mock --count 4
+sc-telemetry mock-server          # then watch/record against 127.0.0.1:2942
+```
+
+## Enable telemetry
+
+| Version | How | Port |
+|---|---|---|
+| **4.10 LIVE** | `GRPC_CLIENT_SERVER_ENABLED=true` in the **launcher** environment. On Wine/LUG, set it in the prefix registry (`user.reg` `HKCU\Environment`). Port `GRPC_CLIENT_SERVER_PORT` is **ignored**. | always **2942** |
+| **5.0 PTU** | `USER.cfg`: `server.game.telemetry.enabled = 1`. Optional passphrase as gRPC `authorization: Bearer`. Optional writes: `server.game.telemetry.trigger.actions.enabled = 1`. | typically 2942 |
+
+Never set `GRPC_CLIENT_SERVER_EXTERNAL` — on 4.10 the API has no password
+and would listen off loopback.
+
+Spawn a character, then:
+
+```bash
+sc-telemetry doctor               # --prefix for Wine / LUG
+sc-telemetry watch --rate 10
+```
+
+Full steps: [docs/enabling.md](docs/enabling.md).
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `sc-telemetry doctor` | Port, Wine registry, Game.log, enable hints |
+| `sc-telemetry watch` | Live view (`--rate`, `--changes`, `--json`) |
+| `sc-telemetry record FILE` | JSONL (`.gz`, `--raw`, `--redact`) |
+| `sc-telemetry replay FILE` | Replay a recording |
+| `sc-telemetry mock` / `mock-server` | No game |
+| `sc-telemetry extract-schema --out DIR` | Optional: descriptors from **your** exe |
+
+See [docs/cli.md](docs/cli.md).
+
+## Docs
+
+| Doc | What |
+|---|---|
+| [docs/getting-started.md](docs/getting-started.md) | Install, first stream, mock |
+| [docs/enabling.md](docs/enabling.md) | Windows / Wine / LUG, 4.10 vs 5.0 |
+| [docs/concepts.md](docs/concepts.md) | Snapshots, presence, FLT_MAX, seat lag, units |
+| [docs/field-reference.md](docs/field-reference.md) | Every model field |
+| [docs/cli.md](docs/cli.md) | Commands and flags |
+| [docs/recording.md](docs/recording.md) | JSONL v1/v2, gzip, redact |
+| [docs/errors.md](docs/errors.md) | Reconnect vs skip vs fatal |
+| [docs/actions.md](docs/actions.md) | 5.0 TriggerGameAction (opt-in) |
+| [docs/testing.md](docs/testing.md) | mock, mock-server, replay |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | doctor output |
+| [docs/faq.md](docs/faq.md) | Short answers |
+| [examples/](examples/) | Runnable cookbooks |
+| [AGENTS.md](AGENTS.md) | Instructions for coding agents |
+
+## Known gaps
+
+The public telemetry stream does not include player position, radar
+contacts, targets, scan results, or location and shard data. 4.10 LIVE
+has no `TriggerGameAction`. 5.0 adds shields, hull health and master
+mode on the vehicle, plus the action RPCs.
+
+## Updating
+
+```fish
+cd ~/Projects/sc-telemetry
+git checkout main
+git pull
+source .venv/bin/activate.fish
+pip install -e ".[grpc]"
+```
+
+## Development
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -e ".[dev,grpc]"
+ruff check . && ruff format --check .
+pytest -q
+python scripts/gen_field_ref.py
+python scripts/gen_llms_full.py
+```
+
+Tests do not need the game. Cookbook examples run against `mock_stream()`
+and the in-process mock gRPC server.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Schema extraction / install discovery adapted
+from [voidput/sc-telemetry](https://github.com/voidput/sc-telemetry) (MIT).
+
+
+<!-- AGENTS.md -->
+
+# Agent instructions for sc-telemetry
+
+Unofficial Python client for Star Citizen's **local** telemetry gRPC
+service (`sc.game.telemetry.v1.GameTelemetryService`). Not affiliated
+with Cloud Imperium Games.
+
+Read this file before changing the library, docs, or examples. Human docs
+live in `docs/` and `README.md`. Field list: `docs/field-reference.md`
+(regenerate with `python scripts/gen_field_ref.py`).
+
+## Hard rules
+
+- Do **not** commit CIG `.proto` files, FileDescriptorSets, or generated
+  `*_pb2` stubs. `extract-schema` writes those locally from the user's
+  own `StarCitizen.exe`.
+- Do **not** tag a release or publish to PyPI unless a human explicitly
+  asks.
+- Bind examples and docs to **`127.0.0.1`**. Never tell people to set
+  `GRPC_CLIENT_SERVER_EXTERNAL`. 4.10 has no passphrase.
+- Keep examples local (stdout, files on disk, or a mock server on
+  loopback). Tests must run **without the game**. Use `mock_stream()`
+  and `MockTelemetryServer`.
+- Keep public models **provisional**. Capture-based units and presence
+  notes belong in docstrings and `docs/concepts.md`.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `src/sc_telemetry/models.py` | Dataclasses + helpers (`entity_id`, `reported_altitude`, …) |
+| `src/sc_telemetry/wire.py` | Pure-Python protobuf codec (no stubs) |
+| `src/sc_telemetry/client.py` / `aio.py` | Sync / asyncio gRPC clients |
+| `src/sc_telemetry/tracking.py` | `is_seated`, `in_vehicle`, `OccupancyTracker`, `HoldDebouncer` |
+| `src/sc_telemetry/record.py` | JSONL v1/v2, gzip, `--redact` |
+| `src/sc_telemetry/grpc_mock.py` | In-process mock GameTelemetryService |
+| `src/sc_telemetry/cli.py` | `doctor`, `watch`, `record`, `replay`, `mock`, `mock-server`, `extract-schema` |
+| `examples/` | Runnable cookbooks (CI-tested) |
+| `docs/` | Human documentation |
+
+Canonical import:
+
+```python
+from sc_telemetry import TelemetryClient, TelemetryConfig, is_seated
+```
+
+## 4.10 vs 5.0
+
+| | 4.10 LIVE | 5.0 |
+|---|---|---|
+| Enable | Launcher env `GRPC_CLIENT_SERVER_ENABLED=true` (Wine: `user.reg` `HKCU\Environment`) | `USER.cfg` `server.game.telemetry.enabled = 1` |
+| Port | **Always 2942** (`GRPC_CLIENT_SERVER_PORT` ignored) | typically 2942 |
+| Auth | none | optional Bearer passphrase |
+| Stream | read-only after spawn | same + optional `TriggerGameAction` |
+| Extra vehicle fields | no shields / hull health / master_mode | those fields present |
+
+`enable_actions=True` is required before `list_actions` / `trigger`.
+4.10 raises `ActionsUnsupported`. Triggering an action is a **real
+gameplay input** — mention CIG's terms; do not encourage ToS evasion.
+
+## Presence, units, pitfalls
+
+- Frames are **full snapshots**, ~20 Hz, **after spawn**. Menu = hang.
+- Proto3: implicit scalars on a **present** parent decode as `False` /
+  `0` / `""` / `_UNSPECIFIED`. Optional `gear` / `vtol` /
+  `transformation` stay `None`. Empty optional messages (`g_meter {}`)
+  are distinct from absent (`None`).
+- `altitude` is `FLT_MAX` on every 4.10.3 vehicle frame. Use
+  `instruments.reported_altitude` (falls back to `radar_altitude`).
+- Oxygen is 0–1 on the wire (`oxygen_percent` is 0–100). Health /
+  hunger / thirst are 0–100.
+- Heading 0–360; north may be **360**. Use `heading_normalized`.
+- After seat exit (~4.9 s on 4.10.3) `locomotion` / `seat_name` stay
+  seated. Use `is_seated()` / `in_vehicle()` and
+  `GAME_EVENT_TYPE_ACTOR_*_SEAT`.
+- Vehicle / seat / weapon `name` suffixes are **per-session** entity
+  ids. `class_name` has no suffix. Use `entity_id()` / `strip_entity_id()`.
+- Annunciator `prox` flickers; wrap with `HoldDebouncer`.
+- `uec_balance` is account-identifying. Recordings: `--redact`.
+- Unknown protobuf tags land in `unknown_fields` at every level.
+
+## Examples (must stay runnable in CI)
+
+`print_vitals.py`, `low_vitals_alert.py`, `ship_status_panel.py`,
+`mfd_page.py --headless`, `async_debounced_annunciators.py`,
+`record_and_analyze.py`, `action_trigger.py --mock-actions`,
+`seat_and_ship_changes.py`. Shared flags live in `examples/_common.py`.
+`--mock` uses `mock_stream()` (no gRPC).
+
+## Commands
+
+```bash
+pip install -e ".[dev,grpc]"
+ruff check . && ruff format --check .
+pytest -q
+python scripts/gen_field_ref.py
+python scripts/gen_llms_full.py
+```
+
+Python 3.10–3.13. Version stays `0.2.0` unless a human asks to bump it.
+
+
+<!-- docs/index.md -->
+
+# sc-telemetry documentation
+
+Unofficial Python client for Star Citizen's local telemetry gRPC service.
+Not affiliated with Cloud Imperium Games.
+
+- [Getting started](getting-started.md)
+- [Enabling telemetry](enabling.md)
+- [Concepts](concepts.md)
+- [Field reference](field-reference.md)
+- [CLI](cli.md)
+- [Recording and replay](recording.md)
+- [Errors and reconnect](errors.md)
+- [Actions (5.0)](actions.md)
+- [Testing without the game](testing.md)
+- [Troubleshooting](troubleshooting.md)
+- [FAQ](faq.md)
+- [Cookbook](../examples/README.md)
+- [AGENTS.md](../AGENTS.md) — for AI coding tools
+- [llms.txt](../llms.txt) / [llms-full.txt](../llms-full.txt)
+
+
+<!-- docs/getting-started.md -->
+
+# Getting started
+
+## Install
+
+```bash
+pip install "sc-telemetry[grpc]"
+```
+
+From a git clone (recommended while the package is pre-alpha):
+
+```bash
+python -m venv .venv
+. .venv/bin/activate          # fish: source .venv/bin/activate.fish
+pip install -e ".[dev,grpc]"
+```
+
+Requires Python 3.10+. The `grpc` extra (`grpcio`, `protobuf`) is needed
+to talk to the game, run `watch` / `record` / `mock-server`, and run
+live-client tests.
+
+## Enable the game API
+
+See [enabling.md](enabling.md). Short version for 4.10.3 LIVE:
+
+- Windows: `setx GRPC_CLIENT_SERVER_ENABLED true`, fully quit the RSI
+  Launcher, relaunch, spawn.
+- Linux/Wine/LUG: set the same value in the Wine prefix
+  `HKCU\Environment`, `wineserver -k`, fully quit the launcher, spawn.
+- Default listen address: `127.0.0.1:2942`. Frames start **after spawn**.
+
+```bash
+sc-telemetry doctor
+sc-telemetry watch --rate 10
+```
+
+## Minimal sync client
+
+```python
+from sc_telemetry import TelemetryClient, is_seated
+
+with TelemetryClient() as client:  # 127.0.0.1:2942
+    for frame in client.stream():  # reconnects when the game exits
+        if frame.actor and frame.actor.vitals and frame.actor.vitals.health:
+            print("hp", frame.actor.vitals.health.current, "seated", is_seated(frame))
+```
+
+## Minimal async client
+
+```python
+import asyncio
+from sc_telemetry import AsyncTelemetryClient
+
+
+async def main():
+    async with AsyncTelemetryClient() as client:
+        async for frame in client.stream():
+            ship = frame.vehicle.state if frame.vehicle else None
+            print(ship.class_name if ship else "on foot")
+
+
+asyncio.run(main())
+```
+
+## Without the game
+
+```python
+from sc_telemetry import mock_stream
+
+for frame in mock_stream(count=8):
+    print(frame.to_dict())
+```
+
+```bash
+sc-telemetry mock-server --port 2942
+# other terminal:
+sc-telemetry watch --port 2942 --once 5 --json
+```
+
+Next: [concepts.md](concepts.md) (presence, FLT_MAX, seat lag) and the
+[examples/](../examples/README.md) cookbook.
+
+
+<!-- docs/enabling.md -->
+
+# Enabling local telemetry
+
+The service listens on **loopback only** (unless you make a dangerous
+mistake — see below). There is no TLS. 4.10 has no passphrase.
+
+## 4.10 LIVE (read-only)
+
+Environment the **RSI Launcher** must inherit (not just your shell):
+
+```text
+GRPC_CLIENT_SERVER_ENABLED=true
+```
+
+The game **ignores** `GRPC_CLIENT_SERVER_PORT` and always binds **2942**.
+Only `TelemetryStream` exists. `ListTriggerableActions` /
+`TriggerGameAction` raise `ActionsUnsupported`.
+
+### Windows
+
+```powershell
+setx GRPC_CLIENT_SERVER_ENABLED true
+```
+
+Fully quit the RSI Launcher (**tray icon → Quit**), start it again, launch
+LIVE, **spawn**.
+
+### Linux / Wine / LUG Helper
+
+LUG Helper stores the prefix in `~/.config/starcitizen-lug/winedir.conf`
+(for example `/games/star-citizen`). `sc-telemetry doctor` and
+`extract-schema` read that file, `WINEPREFIX`, and `--prefix`.
+
+```bash
+export WINEPREFIX="${WINEPREFIX:-/games/star-citizen}"
+wine reg add "HKCU\\Environment" /v GRPC_CLIENT_SERVER_ENABLED /t REG_SZ /d true /f
+wineserver -k
+```
+
+Fully quit the RSI Launcher, start it again, launch **LIVE 4.10.3**, spawn.
+
+`doctor` checks `GRPC_CLIENT_SERVER_ENABLED` in `<prefix>/user.reg`, not
+in the Python process environment.
+
+## 5.0 PTU
+
+In the channel folder `USER.cfg`:
+
+```ini
+server.game.telemetry.enabled = 1
+; optional writes (any local process can then press allowlisted keys):
+; server.game.telemetry.trigger.actions.enabled = 1
+; server.game.telemetry.passphrase = <from the in-game menu, if required>
+```
+
+Some 5.0 PTU builds (from `5.0.202.35026`) do not start the local API at
+all. When a passphrase is required:
+
+```bash
+sc-telemetry watch --passphrase "$SC_TELEMETRY_PASSPHRASE"
+```
+
+Action RPCs are **opt-in** in this library (`enable_actions=True`). See
+[actions.md](actions.md).
+
+## Do not do this
+
+Never set `GRPC_CLIENT_SERVER_EXTERNAL`. On 4.10 the API is
+unauthenticated and that flag exposes it off loopback.
+
+Do not commit CIG `.proto` files or `telemetry.desc` extracted from
+`StarCitizen.exe`. `extract-schema` writes them next to **your** install
+for local inspection only.
+
+## Confirm
+
+```bash
+sc-telemetry doctor --prefix /games/star-citizen   # Wine
+sc-telemetry watch --once 3 --json
+```
+
+If the port is closed: the launcher did not inherit the env, you have not
+spawned, or this is a 5.0 build that never starts the API.
+See [troubleshooting.md](troubleshooting.md).
+
+
+<!-- docs/concepts.md -->
+
+# Concepts
+
+## Stream lifecycle
+
+1. The game process binds `127.0.0.1:2942` (4.10 LIVE always uses 2942).
+2. `TelemetryStream` is a server-streaming RPC. The request is empty.
+3. **No frames until you spawn.** Sitting at the menu yields a hang, not
+   an error.
+4. After spawn, frames arrive at roughly 20 Hz as **full snapshots**, not
+   deltas.
+5. When the game exits, the RPC ends. `TelemetryClient.stream()` reconnects
+   with exponential backoff (0.5 s … 10 s) unless `reconnect=False`.
+6. A bad protobuf frame is **skipped** (`decode_errors`). That does not
+   reconnect. Fatal gRPC codes (`UNAUTHENTICATED`, `PERMISSION_DENIED`,
+   `INVALID_ARGUMENT`) do not reconnect; they raise.
+
+## Presence (proto3)
+
+When a **parent message is present**:
+
+| Kind | Omitted on the wire means |
+|---|---|
+| Implicit scalar (bool, number, string, non-optional enum) | proto3 default: `False`, `0`, `""`, `_UNSPECIFIED` |
+| Optional scalar (`gear`, `vtol`, `transformation`) | `None` (has presence) |
+| Nested message (`flight`, `power`, `g_meter`, …) | `None` if the tag is absent |
+| Nested message with empty payload (`g_meter {}`) | instance with implicit defaults (`Gauge(0, 0)`), **distinct from** `None` |
+
+Do not write `if frame.vehicle.state.flight.state.is_landed is None:
+airborne`. After decode, airborne is `is_landed is False`.
+
+`None` on a **nested message** still means "this section was not sent"
+(`frame.vehicle is None` → not in a vehicle).
+
+## FLT_MAX altitudes
+
+`altitude` and `radar_altitude` use `FLT_MAX` (~3.4e38) when there is no
+reference body. On 4.10.3 LIVE, **`altitude` is FLT_MAX on every vehicle
+frame**, including landed. Use:
+
+```python
+from sc_telemetry import is_absent_altitude
+
+alt = inst.reported_altitude  # prefers altitude, else radar
+# or:
+if not is_absent_altitude(inst.radar_altitude):
+    alt = inst.radar_altitude
+```
+
+## Units (4.10.3 LIVE)
+
+- Oxygen: **0–1** (`oxygen_percent` is 0–100).
+- Health, hunger, thirst: **0–100**.
+- Body temperature: °C; `max` reported as 100.
+- Gravity: **g**. Pressure: ~1.0 (likely atm).
+- Speed / VSI: **m/s**. Heading: 0–360°; **north has been observed as 360**.
+  Use `heading_normalized` (`360 → 0`). Keep the raw field.
+- Hydrogen / quantum fuel: fraction 0–1. Hydrogen omitted (→ 0) while
+  engines are off.
+
+## Entity ids
+
+`vehicle.state.name`, `actor.state.seat_name`, and `weapon.name` look
+like `AEGS_Gladius_Dunlevy_937825389510`. `class_name` has **no** suffix.
+The numeric suffix is **per-session** (changes across launches).
+
+```python
+from sc_telemetry import entity_id, strip_entity_id
+
+strip_entity_id(ship.name)  # "AEGS_Gladius_Dunlevy"
+ship.vehicle_id  # 937825389510 or None
+```
+
+Track ship changes by `vehicle_id` / `class_name`, not by the raw `name`
+string alone.
+
+## Seat-exit lag (4.10.3)
+
+On leaving a seat, **immediately**:
+
+- `frame.vehicle` becomes `None`
+- `crew_role` drops
+- `GAME_EVENT_TYPE_ACTOR_LEAVE_SEAT` is emitted
+
+For **~4.9 s** afterwards, `locomotion` stays `SEATED` and `seat_name`
+stays set. Do not use those two fields as "am I in a ship?".
+
+```python
+from sc_telemetry import is_seated, in_vehicle, OccupancyTracker
+```
+
+## 5.0-only fields
+
+On 4.10.3 LIVE, `VehicleState.shields`, `.health` (hull), and
+`.master_mode` are always absent. Hide them when `None`. Action RPCs do
+not exist.
+
+## Annunciator flicker
+
+`prox` (and sometimes others) can change dozens of times in a short
+flight. Debounce before drawing:
+
+```python
+from sc_telemetry import HoldDebouncer
+
+deb = HoldDebouncer(hold=0.2)
+stable = deb.update_annunciators(ship.annunciators)
+```
+
+## What the stream does not contain
+
+No player position, radar contacts, targets, scan results, location, or
+shard. Do not invent them.
+
+
+<!-- docs/field-reference.md -->
+
+# Field reference
+
+Generated from `sc_telemetry.models` plus notes from 4.10.3 LIVE
+captures (on foot and Gladius, Linux/Wine). **Every field is
+provisional.** Regenerate with `python scripts/gen_field_ref.py`.
+
+Version: `4.10+` means observed on 4.10.3 LIVE. `5.0+` is absent
+on 4.10.3 and expected on 5.0 PTU.
+
+Presence: nested messages that are omitted stay `None`. Implicit
+scalars on a **present** parent decode as proto3 defaults
+(`False` / `0` / `""` / `_UNSPECIFIED`). Optional scalars
+(`gear`, `vtol`, `transformation`) stay `None` when omitted.
+
+## `ActionResult`
+
+Result of ``TriggerGameAction`` (5.0+). Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `status` | `str` | enum | — | 5.0+ |  |
+| `message` | `str` | — | — | 5.0+ |  |
+
+Properties: `ok`.
+
+## `ActorEnvironment`
+
+Surroundings of the player. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `external_temperature` | `float` | °C | — | 4.10+ |  |
+| `ambient_radiation_rate` | `float` | rate | — | 4.10+ | Implicit float; 0 when none. |
+| `breathable_atmosphere` | `bool` | bool | — | 4.10+ |  |
+
+## `ActorFrame`
+
+The player section of a frame. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `vitals` | `ActorVitals` | — | — | 4.10+ | Nested messages have presence; omitted sub-messages stay None. |
+| `state` | `ActorState` | — | — | 4.10+ |  |
+| `environment` | `ActorEnvironment` | — | — | 4.10+ |  |
+
+## `ActorState`
+
+Player locomotion, seat and wallet. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `locomotion` | `str` | enum | — | 4.10+ | Lags ~5 s after seat exit. Prefer is_seated(). |
+| `crew_role` | `str` | enum | — | 4.10+ | Drops immediately on seat exit. Implicit; omitted → UNSPECIFIED. |
+| `seat_name` | `str` | string + entity id | — | 4.10+ | Per-session id. Lags ~5 s after exit. |
+| `uec_balance` | `int` | aUEC | — | 4.10+ | Account-identifying. Strip with --redact. |
+
+Properties: `entity_id`, `seat_id`.
+
+## `ActorVitals`
+
+Player vitals. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `health` | `Gauge` | 0–100 | 0–100 | 4.10+ | Use health_percent. 0 omits current on the wire. |
+| `oxygen` | `Gauge` | fraction 0–1 | 0–1 | 4.10+ | Use oxygen_percent (×100). |
+| `hunger` | `Gauge` | 0–100 | 0–100 | 4.10+ |  |
+| `thirst` | `Gauge` | 0–100 | 0–100 | 4.10+ |  |
+| `body_temperature` | `Gauge` | °C (max reported 100) | — | 4.10+ | Read current; max is always 100. |
+| `heart_rate` | `float` | bpm | — | 4.10+ |  |
+| `gravity` | `float` | g | ~1.0 at rest on a 1 g pad | 4.10+ |  |
+| `pressure` | `float` | likely atm | ~1.0 | 4.10+ |  |
+| `intoxication_level` | `int` | int32 | — | 4.10+ | Implicit; omitted → 0. |
+
+Properties: `health_percent`, `hunger_percent`, `oxygen_percent`, `thirst_percent`.
+
+## `Availability`
+
+Whether a flight-assist setting is available and whether it is on.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `enabled` | `bool` | bool | true/false | 4.10+ |  |
+| `active` | `bool` | bool | true/false | 4.10+ |  |
+
+## `AxisFeedback`
+
+Resistance and damping for one axis. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `resistance` | `float` | — | — | 4.10+ |  |
+| `damping` | `float` | — | — | 4.10+ |  |
+
+## `Countermeasure`
+
+Countermeasure count by type (decoy, noise). Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `type` | `str` | — | — | 4.10+ |  |
+| `amount` | `int` | — | — | 4.10+ |  |
+
+## `EventsFrame`
+
+Events carried by a frame. Only present on frames that carry events.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `events` | `list[GameEvent]` | — | — | 4.10+ |  |
+
+## `FeedbackAxes`
+
+Per-axis feedback for x, y and z. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `x` | `AxisFeedback` | — | — | 4.10+ |  |
+| `y` | `AxisFeedback` | — | — | 4.10+ |  |
+| `z` | `AxisFeedback` | — | — | 4.10+ |  |
+
+## `ForceFeedbackFrame`
+
+Force-feedback section (HOTAS / motion rigs). Provisional; rarely observed.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `angular` | `FeedbackAxes` | — | — | 4.10+ |  |
+| `linear` | `FeedbackAxes` | — | — | 4.10+ |  |
+| `gunfire` | `float` | — | — | 4.10+ | Rarely observed. |
+| `stick_shaker` | `float` | — | — | 4.10+ |  |
+
+## `GameEvent`
+
+A single game event (spawn, death, downed, respawn, seat changes). Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `type` | `str` | enum | — | 4.10+ | Use short_enum_label(); ENTER_SEAT vs LEAVE_SEAT. |
+
+## `Gauge`
+
+A current/max pair (health, oxygen, g-meter, ...). Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `current` | `float` | see parent | — | 4.10+ | Implicit float. Omitted 0 decodes as 0.0 when Gauge is present. |
+| `max` | `float` | see parent | — | 4.10+ | Implicit float. Empty Gauge (g_meter {}) is current=0, max=0. |
+
+Properties: `fraction`.
+
+## `TelemetryFrame`
+
+One full snapshot from the telemetry stream. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags at this message; nested messages have their own. |
+| `actor` | `ActorFrame` | — | — | 4.10+ |  |
+| `vehicle` | `VehicleFrame` | — | — | 4.10+ | None when not in a vehicle. Drops immediately on seat exit. |
+| `weapons` | `WeaponsFrame` | — | — | 4.10+ | None when not in a vehicle. |
+| `events` | `EventsFrame` | — | — | 4.10+ | Only present on frames that carry events. |
+| `force_feedback` | `ForceFeedbackFrame` | — | — | 4.10+ |  |
+| `turret` | `TurretFrame` | — | — | 4.10+ |  |
+| `raw` | `bytes | None` | — | — | 4.10+ | Original protobuf bytes from the live client; not on the wire schema. |
+
+## `TriggerableAction`
+
+One allowlisted action from ``ListTriggerableActions`` (5.0+). Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `action_name` | `str` | — | — | 5.0+ | Opt-in API. Unsupported on 4.10. |
+| `category` | `str` | — | — | 4.10+ |  |
+| `holdable` | `bool` | — | — | 4.10+ |  |
+
+## `TurretFrame`
+
+Turret section. Provisional; rarely observed.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `light_amplification` | `bool` | bool | — | 4.10+ | Rarely observed. |
+
+## `VehicleAnnunciators`
+
+Warning lights (PWR, WPN, THR, SHLD, ...). Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `pwr` | `str` | — | — | 4.10+ |  |
+| `wpn` | `str` | — | — | 4.10+ |  |
+| `thr` | `str` | — | — | 4.10+ |  |
+| `shld` | `str` | — | — | 4.10+ |  |
+| `cool` | `str` | — | — | 4.10+ |  |
+| `qdrv` | `str` | — | — | 4.10+ |  |
+| `radr` | `str` | — | — | 4.10+ |  |
+| `prox` | `str` | enum | — | 4.10+ | Flickers in flight; use HoldDebouncer. |
+| `hit` | `str` | — | — | 4.10+ |  |
+| `misl` | `str` | — | — | 4.10+ |  |
+
+## `VehicleDoors`
+
+Door open/lock state. Provisional. Optional message (None if omitted).
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `open_state` | `str` | enum | — | 4.10+ | Optional message; None if omitted. |
+| `lock_state` | `str` | enum | — | 4.10+ |  |
+
+## `VehicleFlight`
+
+Flight state, settings and instruments. Optional message.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `state` | `VehicleFlightState` | — | — | 4.10+ |  |
+| `settings` | `VehicleFlightSettings` | — | — | 4.10+ |  |
+| `instruments` | `VehicleFlightInstruments` | — | — | 4.10+ |  |
+
+## `VehicleFlightInstruments`
+
+Flight instruments: speed, fuel, altitude, heading, ... Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `speed` | `float` | m/s | — | 4.10+ |  |
+| `hydrogen_fuel` | `float` | fraction 0–1 | — | 4.10+ | Omitted (→ 0) while engines off. |
+| `quantum_fuel` | `float` | fraction 0–1 | — | 4.10+ |  |
+| `g_meter` | `Gauge` | g | — | 4.10+ | Optional message. Empty {} vs absent. max is session peak. |
+| `boost` | `VehicleThrusterBoost` | — | — | 4.10+ |  |
+| `altitude` | `float` | m or FLT_MAX | — | 4.10+ | 4.10.3 sends FLT_MAX on every vehicle frame. Use reported_altitude. |
+| `radar_altitude` | `float` | m or FLT_MAX | — | 4.10+ | Fallback when altitude is FLT_MAX. |
+| `vertical_speed_indicator` | `float` | m/s | — | 4.10+ |  |
+| `atmospheric_density` | `float` | density | — | 4.10+ | 0 in vacuum. |
+| `heading` | `float` | degrees | 0–360 | 4.10+ | North observed as 360. Use heading_normalized for [0, 360). |
+
+Properties: `heading_normalized`, `hydrogen_fuel_percent`, `quantum_fuel_percent`, `reported_altitude`.
+
+## `VehicleFlightSettings`
+
+Flight-assist (IFCS) settings and HUD options. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `ifcs_coupled` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_esp` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_gravity_compensation` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_g_safe` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_cruise_mode` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_spacebreak_enables_boost` | `bool` | — | — | 4.10+ |  |
+| `ifcs_speed_limiter` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_proximity_assist` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_proximity_assist_landing` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_stability` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_core` | `Availability` | — | — | 4.10+ |  |
+| `advanced_hud_enabled_scm` | `bool` | — | — | 4.10+ |  |
+| `advanced_hud_enabled_nav` | `bool` | — | — | 4.10+ |  |
+| `advanced_hud_labels` | `bool` | — | — | 4.10+ |  |
+| `course_prediction` | `bool` | — | — | 4.10+ |  |
+| `ifcs_wind_compensation` | `Availability` | — | — | 4.10+ |  |
+| `ifcs_g_safe_disabled_by_boost` | `bool` | — | — | 4.10+ |  |
+| `ifcs_command_behaviour` | `Availability` | — | — | 4.10+ |  |
+| `flight_light_amplification` | `bool` | — | — | 4.10+ |  |
+
+## `VehicleFlightState`
+
+Landed state and deployable components. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `is_landed` | `bool` | bool | — | 4.10+ | Implicit; False/omitted while airborne. |
+| `gear` | `str` | optional enum | — | 4.10+ | None when not sent. |
+| `vtol` | `str` | optional enum | — | 4.10+ | None when not sent. |
+| `transformation` | `str` | optional enum | — | 4.10+ | None when not sent. |
+
+## `VehicleFrame`
+
+The vehicle section of a frame. Absent when not in a vehicle. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `state` | `VehicleState` | — | — | 4.10+ |  |
+
+## `VehicleMasterModeState`
+
+Master mode (SCM / NAV / stealth). **5.0-only**; absent on 4.10.3 LIVE.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `mode` | `str` | enum | — | 5.0+ | Absent on 4.10.3 LIVE. |
+| `spooled` | `bool` | bool | — | 5.0+ |  |
+
+## `VehiclePowerState`
+
+On/off per subsystem. Provisional. Optional message.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `powerplants` | `bool` | — | — | 4.10+ |  |
+| `engines` | `bool` | bool | — | 4.10+ | Implicit; False when omitted (off). |
+| `weapons` | `bool` | — | — | 4.10+ |  |
+| `coolers` | `bool` | — | — | 4.10+ |  |
+| `life_support` | `bool` | — | — | 4.10+ |  |
+| `gravity_generators` | `bool` | — | — | 4.10+ |  |
+| `sensors` | `bool` | — | — | 4.10+ |  |
+| `shield_generators` | `bool` | — | — | 4.10+ |  |
+| `shield_emitters` | `bool` | — | — | 4.10+ |  |
+
+## `VehicleShields`
+
+Shield level and per-face levels. **5.0-only**; absent on 4.10.3 LIVE.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `level` | `float` | fraction | — | 5.0+ | Absent on 4.10.3 LIVE. |
+| `faces` | `list[float]` | list of fractions | — | 5.0+ | Length follows face layout. Order undocumented. |
+
+## `VehicleState`
+
+Ship identity and status. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `name` | `str` | string + entity id | — | 4.10+ | Per-session id. class_name has no suffix. |
+| `class_name` | `str` | string | — | 4.10+ | No entity-id suffix. |
+| `manufacturer` | `str` | — | — | 4.10+ |  |
+| `type` | `str` | — | — | 4.10+ |  |
+| `lights_enabled` | `bool` | — | — | 4.10+ |  |
+| `doors` | `VehicleDoors` | — | — | 4.10+ | Optional message. |
+| `annunciators` | `VehicleAnnunciators` | — | — | 4.10+ | Optional message. prox flickers. |
+| `flight` | `VehicleFlight` | — | — | 4.10+ | Optional message. |
+| `power` | `VehiclePowerState` | — | — | 4.10+ | Optional message. Implicit bools. |
+| `shields` | `VehicleShields` | — | — | 5.0+ | Absent on 4.10.3 LIVE. |
+| `health` | `float` | fraction? | — | 5.0+ | Hull health. Absent on 4.10.3 LIVE. |
+| `master_mode` | `VehicleMasterModeState` | — | — | 5.0+ | Absent on 4.10.3 LIVE. |
+
+Properties: `entity_id`, `vehicle_id`.
+
+## `VehicleThrusterBoost`
+
+Boost state. Provisional. ``output`` / ``reserves`` are fractions 0..1.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `engaged` | `bool` | — | — | 4.10+ |  |
+| `output` | `float` | fraction 0–1 | — | 4.10+ |  |
+| `reserves` | `float` | fraction 0–1 | — | 4.10+ |  |
+| `critical` | `bool` | — | — | 4.10+ |  |
+
+## `WeaponState`
+
+One weapon's power / readiness. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `name` | `str` | string + entity id | — | 4.10+ | Per-session. |
+| `is_powered` | `bool` | — | — | 4.10+ |  |
+| `ready_to_fire` | `bool` | bool | — | 4.10+ | Implicit; False when omitted. |
+| `contained_in_preset` | `bool` | — | — | 4.10+ |  |
+
+Properties: `entity_id`.
+
+## `WeaponsFrame`
+
+The weapons section of a frame. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `settings` | `WeaponsSettings` | — | — | 4.10+ |  |
+| `preset_index` | `int` | uint32 | — | 4.10+ | May be omitted; do not print 'preset None'. |
+| `preset_name` | `str` | — | — | 4.10+ |  |
+| `weapons` | `list[WeaponState]` | — | — | 4.10+ |  |
+| `countermeasures` | `list[Countermeasure]` | — | — | 4.10+ |  |
+
+## `WeaponsSettings`
+
+Weapon HUD / pip settings. Provisional.
+
+| Field | Type | Unit | Range | Version | Notes |
+|---|---|---|---|---|---|
+| `unknown_fields` | `dict[int, Any]` | — | — | 4.10+ | Unrecognized tags on this message. |
+| `fallback_convergence_distance` | `bool` | — | — | 4.10+ |  |
+| `magnified_ui` | `bool` | — | — | 4.10+ |  |
+| `precision_lines` | `bool` | — | — | 4.10+ |  |
+| `staggered_fire` | `bool` | — | — | 4.10+ |  |
+| `use_lag_pips` | `bool` | — | — | 4.10+ |  |
+| `use_single_pips` | `bool` | — | — | 4.10+ |  |
+| `use_fading_pips` | `bool` | — | — | 4.10+ |  |
+| `gimbals_locked` | `bool` | — | — | 4.10+ |  |
+
+
+<!-- docs/cli.md -->
+
+# CLI reference
+
+Entry point: `sc-telemetry` (also `python -m sc_telemetry`).
+
+Global: `--version`.
+
+Shared live flags (doctor, watch, record, extract-schema):
+
+| Flag | Env | Default | Meaning |
+|---|---|---|---|
+| `--host` | `SC_TELEMETRY_HOST` | `127.0.0.1` | gRPC host |
+| `--port` | `SC_TELEMETRY_PORT` | `2942` | gRPC port |
+| `--passphrase` | `SC_TELEMETRY_PASSPHRASE` | unset | 5.0 Bearer token |
+| `--sc-dir` | `SC_DIR` | auto | `.../StarCitizen` folder |
+| `--channel` | `SC_TELEMETRY_CHANNEL` | newest log | `LIVE`, `PTU`, … |
+| `--prefix` | `WINEPREFIX` | LUG `winedir.conf` | Wine prefix |
+
+## `doctor`
+
+Checks TCP port, Wine `user.reg` `GRPC_CLIENT_SERVER_ENABLED` (Linux),
+`Game.log` hints, `USER.cfg`, and prints enable steps. Exit `0` if the
+port accepts connections, else `1`.
+
+## `watch`
+
+Pretty live view. `--json` prints one object per frame. `--once N` exits
+after N frames. `--no-reconnect`. `--rate Hz` caps redraws. `--changes`
+prints only when `to_dict()` differs.
+
+## `record FILE`
+
+JSONL. If `FILE` ends in `.gz`, gzip is used. `--count N`, `--duration
+SEC`, `--flush-interval SEC` (0 = every frame), `--raw` (base64 protobuf),
+`--redact` (strip `uec_balance`), `--no-reconnect`. SIGINT/SIGTERM print
+`wrote N frames` and exit.
+
+## `replay FILE`
+
+`--speed`, `--loop`, `--count`, `--json`, `--prefer-raw` (re-decode stored
+protobuf). Accepts `.jsonl` and `.jsonl.gz`. v1 files still work.
+
+## `mock`
+
+Print the built-in 8-frame scenario. `--count`, `--json`. No gRPC.
+
+## `mock-server`
+
+Serve that scenario on gRPC. `--host`, `--port`, `--interval`, `--actions`
+(5.0 RPCs), `--passphrase`.
+
+## `extract-schema --out DIR`
+
+Optional. Reads FileDescriptorProtos from **your** `StarCitizen.exe`
+(`--exe` or install discovery). Writes `.proto`, `.pb`, `telemetry.desc`.
+**Do not commit the output.** Not required to stream.
+
+
+<!-- docs/recording.md -->
+
+# Recording and replay
+
+## Format
+
+JSONL, one object per line. Optional gzip when the path ends in `.gz`
+(~30× smaller on ship frames; ~2.6 KB/frame uncompressed, ~170 MB/hour).
+
+### Header (first line)
+
+```json
+{
+  "_type": "sc-telemetry-recording",
+  "version": 2,
+  "source": "live",
+  "created": "2026-12-09T00:00:00+00:00",
+  "raw": false,
+  "redact": false,
+  "gzip": false
+}
+```
+
+### Frame lines (v2)
+
+```json
+{"t": 0.05, "frame": { "...decoded snapshot..." }, "raw": "<optional base64>"}
+```
+
+`t` is seconds from the first frame (monotonic).
+
+### Version 1
+
+Header `version: 1` or a headerless file of frame objects. Replay still
+works. No `raw` key.
+
+`--prefer-raw` re-decodes from `raw` when present (useful after codec
+fixes). Default is to use the stored `frame` dict.
+
+## API
+
+```python
+from sc_telemetry import RecordingWriter, iter_recording, replay_frames, redact_frame
+
+with RecordingWriter("session.jsonl.gz", raw=True, redact=True) as rec:
+    rec.write(frame, raw=frame.raw)
+
+for t, frame in iter_recording("session.jsonl.gz", prefer_raw=False):
+    ...
+```
+
+`RECORDING_VERSION` is `2`.
+
+## Redact
+
+`--redact` / `redact_frame()` clears `uec_balance` (account-identifying).
+Per-session entity ids on ship/seat/weapon names are left intact. Do not
+share unredacted recordings publicly.
+
+## CLI
+
+```bash
+sc-telemetry record /tmp/sc.jsonl.gz --raw --redact --duration 60
+sc-telemetry replay /tmp/sc.jsonl.gz --speed 2
+```
+
+
+<!-- docs/errors.md -->
+
+# Errors and reconnect
+
+## Reconnect (normal)
+
+`TelemetryStream` ends when the game process exits, and it yields nothing
+until spawn. The client treats `UNAVAILABLE` / stream-end / `OSError` as
+retryable: sleep `backoff_initial` (0.5 s), double up to `backoff_max`
+(10 s), connect again.
+
+Disable with `TelemetryConfig(reconnect=False)` or `stream(reconnect=False)`.
+
+Fatal (raised, no retry): `UNAUTHENTICATED`, `PERMISSION_DENIED`,
+`INVALID_ARGUMENT` (wrong passphrase, etc.).
+
+## Decode errors
+
+If a frame is not valid protobuf, the client raises
+`TelemetryDecodeError` **inside** the deserializer path, catches it,
+increments `client.decode_errors`, calls `on_decode_error(exc, raw_bytes)`,
+and **continues the same RPC**. It does not reconnect.
+
+```python
+client.on_decode_error(lambda exc, blob: print("bad frame", len(blob)))
+```
+
+## Exception types
+
+| Class | When |
+|---|---|
+| `TelemetryError` | Base for library errors |
+| `TelemetryDecodeError` | Bad protobuf (skipped on the stream) |
+| `ActionsDisabled` | `list_actions` / `trigger` without `enable_actions=True` |
+| `ActionsUnsupported` | 4.10 or any build without those RPCs |
+| `SchemaNotFound` | `extract-schema` found no descriptors |
+| `ImportError` | Missing `sc-telemetry[grpc]` |
+
+## Callbacks
+
+- `on_snapshot(frame)` — every decoded frame
+- `on_event(event, frame)` — each `GameEvent`
+- `on_connect(reason)` — about to start an RPC
+- `on_disconnect(reason)` — stream ended, will sleep/retry if reconnecting
+
+
+<!-- docs/actions.md -->
+
+# Actions (`TriggerGameAction`, 5.0)
+
+4.10 LIVE is **read-only**. 5.0 adds:
+
+- `ListTriggerableActions`
+- `TriggerGameAction`
+
+This library keeps them **off** until you pass
+`TelemetryConfig(enable_actions=True)`. Calling them otherwise raises
+`ActionsDisabled`. On 4.10 (or a 5.0 build without the RPCs) they raise
+`ActionsUnsupported`.
+
+## ToS / safety
+
+`TriggerGameAction` is a **real gameplay input** (lights, gear, ping, …).
+Any local process that can reach `127.0.0.1:2942` can fire allowlisted
+actions if the game has trigger-actions enabled. Review CIG's terms before
+automating inputs. This project does not encourage bypassing game rules.
+
+Do not set `GRPC_CLIENT_SERVER_EXTERNAL`.
+
+## Usage
+
+```python
+from sc_telemetry import ActionsUnsupported, TelemetryClient, TelemetryConfig
+
+cfg = TelemetryConfig(enable_actions=True)  # still no-op on 4.10
+with TelemetryClient(cfg) as client:
+    try:
+        for action in client.list_actions():
+            print(action.action_name, action.category, action.holdable)
+        client.trigger("v_lights")
+    except ActionsUnsupported:
+        print("this build cannot trigger actions")
+```
+
+The in-process mock server advertises sample names (`v_lights`,
+`v_deploy_landing_system`, `v_invoke_ping`) when started with
+`enable_actions=True` / `sc-telemetry mock-server --actions`.
+
+5.0 may require a passphrase (`--passphrase` / `SC_TELEMETRY_PASSPHRASE`).
+Optional `USER.cfg`: `server.game.telemetry.trigger.actions.enabled = 1`.
+
+
+<!-- docs/testing.md -->
+
+# Testing without the game
+
+## `mock_stream()` — no gRPC
+
+Deterministic 8-frame loop: spawn on foot, enter a landed ship, fly, leave.
+
+```python
+from sc_telemetry import mock_stream, sample_frame
+
+assert sample_frame(0).events is not None
+for frame in mock_stream(count=16):
+    ...
+```
+
+`sc-telemetry mock --count 8 --json`
+
+## `MockTelemetryServer` — real gRPC, fake game
+
+```python
+from sc_telemetry import MockTelemetryServer, TelemetryClient, TelemetryConfig
+
+with MockTelemetryServer(interval=0.0, loop=True) as srv:
+    cfg = TelemetryConfig(host="127.0.0.1", port=srv.bound_port, reconnect=False)
+    with TelemetryClient(cfg) as client:
+        frames = list(client.stream(count=4, reconnect=False))
+```
+
+CLI: `sc-telemetry mock-server --port 2942 --actions`
+
+Pytest uses this server; you do not need Star Citizen for CI.
+
+## Recordings
+
+Write JSONL from mock frames or a live session, then `replay_frames()` /
+`sc-telemetry replay`. See [recording.md](recording.md).
+
+## Schema round-trip (optional)
+
+`tests/test_schema_roundtrip.py` runs 300 random encode/decode passes
+**only** when a local `telemetry.desc` exists (`SC_TELEMETRY_DESC` or
+`~/.cache/sc-telemetry/telemetry.desc`). Skipped in CI. Do not commit that
+file.
+
+```bash
+ruff check . && ruff format --check .
+pytest -q
+```
+
+
+<!-- docs/troubleshooting.md -->
+
+# Troubleshooting
+
+Run `sc-telemetry doctor` first. It prints `[ok]` / `[FAIL]` / `[—]`
+checks and enable copy-paste for Windows or Wine.
+
+| Symptom | Likely cause |
+|---|---|
+| Port closed on 4.10 | Launcher did not inherit `GRPC_CLIENT_SERVER_ENABLED`. Fully quit (tray too), set Wine `user.reg`, `wineserver -k`, relaunch, **spawn**. |
+| Port closed, env looks set in *this* shell | The game inherits the **launcher** env, not your terminal. |
+| Doctor says env not set, but you set it in Wine | On Linux, doctor reads `<prefix>/user.reg`. Pass `--prefix` or rely on LUG `winedir.conf`. |
+| `watch` hangs with no lines | You are at the menu. Spawn. Or reconnect is waiting because nothing is listening — use `doctor`. |
+| `watch` crashes on health | Use 0.2.0+ (`Gauge.current` may be 0/None). |
+| Enter/leave both showed as `SEAT` | Use 0.2.0+ (`short_enum_label`). |
+| Always `alt —` in a ship | `altitude` is FLT_MAX on 4.10.3; use `reported_altitude` / radar. |
+| `is_landed is None` while flying | After decode it should be `False`. Upgrade if you still see `None` on a present `VehicleFlightState`. |
+| Still "seated" after walking away | `locomotion` lags ~5 s. Use `is_seated()` / `in_vehicle()`. |
+| `list_actions` on 4.10 | Expected `ActionsUnsupported`. |
+| `ActionsDisabled` | Pass `enable_actions=True`. |
+| `UNAUTHENTICATED` | 5.0 passphrase missing/wrong. |
+| `extract-schema` cannot find exe | `--prefix` / `--exe` / LUG conf / `SC_DIR`. |
+| Want LAN access | Do **not** set `GRPC_CLIENT_SERVER_EXTERNAL`. |
+
+`Game.log` lines that mean the service started include
+`GameTelemetryService` and `Local services server is running`.
+
+
+<!-- docs/faq.md -->
+
+# FAQ
+
+**Is this official?** No. Unofficial community client. Not affiliated with CIG.
+
+**Can I publish CIG `.proto` files?** No. Do not commit them or generated
+`*_pb2` stubs. Optional `extract-schema` writes them locally from *your* exe.
+
+**Where does it listen?** `127.0.0.1:2942` on 4.10.3 LIVE.
+
+**Why no frames?** Spawn. The menu does not stream.
+
+**Why is oxygen 0–1 and health 0–100?** That is what 4.10.3 sends. Use
+`oxygen_percent` / `health_percent`.
+
+**Why is heading 360?** North was observed as 360, not 0. Use
+`heading_normalized`.
+
+**Are entity ids stable?** No. Per-session.
+
+**Does telemetry include radar or position?** No.
+
+**Can I trigger keybinds on 4.10?** No. 5.0 only, opt-in, real gameplay
+input. See [actions.md](actions.md).
+
+**How do I share a recording?** `sc-telemetry record FILE --redact`
+(strips `uec_balance`). Prefer `.jsonl.gz`.
+
+**How do coding agents use this repo?** Read [AGENTS.md](../AGENTS.md)
+and [llms.txt](../llms.txt).
+
+
+<!-- examples/README.md -->
+
+# Cookbook examples
+
+Runnable scripts. Each module docstring states the use case. CI runs them
+against `mock_stream()` and/or `MockTelemetryServer`.
+
+| Script | Use case |
+|---|---|
+| [print_vitals.py](print_vitals.py) | Terminal vitals HUD |
+| [low_vitals_alert.py](low_vitals_alert.py) | Low health / oxygen alert |
+| [ship_status_panel.py](ship_status_panel.py) | Power, gear, fuel, altitude, heading |
+| [mfd_page.py](mfd_page.py) | Headless touch-MFD skeleton (power/weapons) |
+| [async_debounced_annunciators.py](async_debounced_annunciators.py) | Async + `HoldDebouncer` for `prox` flicker |
+| [record_and_analyze.py](record_and_analyze.py) | Record JSONL.gz (redacted) and summarize |
+| [action_trigger.py](action_trigger.py) | 5.0 `TriggerGameAction` (opt-in; 4.10 unsupported) |
+| [seat_and_ship_changes.py](seat_and_ship_changes.py) | Seat events and per-session ship entity ids |
+
+```bash
+python examples/print_vitals.py --mock --once 4
+python examples/action_trigger.py --mock-actions --list-only
+```
+
+Against a running mock server or the game:
+
+```bash
+sc-telemetry mock-server --port 2942 --actions
+python examples/print_vitals.py --host 127.0.0.1 --port 2942 --once 5 --no-reconnect
+```
+
+Pitfalls these examples already handle: `is_seated()` vs lagged locomotion,
+`reported_altitude` vs FLT_MAX, `heading_normalized`, `--redact` on
+recordings, actions behind `enable_actions`.
+
+
+<!-- CHANGELOG.md -->
+
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Markdown docs under `docs/` (getting started, enabling, concepts,
+  generated field reference, CLI, recording, errors, actions, testing,
+  troubleshooting, FAQ).
+- Cookbook examples: vitals HUD, low-vitals alert, ship status panel,
+  headless MFD skeleton, async debounced annunciators, record/analyze,
+  5.0 action trigger, seat/ship change detection.
+- AI-tool files: `AGENTS.md`, `llms.txt`, `llms-full.txt`, `CLAUDE.md`,
+  `.cursor/rules`.
+- CI runs the cookbook examples against the mock stream / mock gRPC
+  server and checks relative Markdown links.
+
+## [0.2.0] - 2026-12-09
+
+### Added
+
+- proto3 defaults for implicit scalars when the parent message is present;
+  optional fields (`gear`, `vtol`, `transformation`, nested messages) keep
+  `None`. Empty optional messages (e.g. `g_meter {}`) are distinct from absent.
+- `unknown_fields` at every nesting level, included in `to_dict()` / recordings.
+- `TelemetryDecodeError`; bad frames are skipped and counted (`decode_errors`,
+  `on_decode_error`) instead of reconnect-looping.
+- Units, percentage helpers, `heading_normalized`, `reported_altitude`,
+  `entity_id()` / `.vehicle_id` / `.seat_id`, `is_seated()` / `in_vehicle()`,
+  `OccupancyTracker`, `HoldDebouncer`.
+- Recording v2: optional base64 raw protobuf, `.jsonl.gz`, `--redact`
+  (`uec_balance`), `--duration`, `--flush-interval`, clean SIGINT/SIGTERM.
+- Wine prefix discovery (`--prefix`, `WINEPREFIX`, LUG `winedir.conf`);
+  doctor reads `GRPC_CLIENT_SERVER_ENABLED` from `user.reg`.
+- `watch --rate` / `--changes`; more vitals and environment in the live view.
+- mmap-based `extract-schema`. Schema-driven random round-trip test (skipped
+  in CI unless a local `telemetry.desc` is present).
+
+### Fixed
+
+- `watch` crash on a `Gauge` with `current=None` (health 0 omitted by proto3).
+- Event labels: `ACTOR_ENTER_SEAT` / `ACTOR_LEAVE_SEAT` no longer both print
+  as `SEAT`; `ON_FOOT` no longer prints as `FOOT`.
+- Ship line uses `radar_altitude` when `altitude` is `FLT_MAX`; hides 5.0-only
+  fields and `preset None` on 4.10.3.
+
+### Changed
+
+- Package version 0.2.0. Models remain provisional.
+
+## [0.1.0] - 2026-12-08
+
+### Added
+
+- Sync `TelemetryClient` and asyncio `AsyncTelemetryClient` that connect to
+  `sc.game.telemetry.v1.GameTelemetryService` with generic gRPC stubs (no
+  vendored CIG `.proto` files or generated `*_pb2` modules).
+- Pure-Python protobuf decoder/encoder (`sc_telemetry.wire`) that maps frames
+  onto the existing dataclasses and skips unknown tags.
+- Reconnect with exponential backoff; frames are expected only after spawn.
+- Configurable host, port and optional 5.0 passphrase (`authorization: Bearer`).
+- Action API (`list_actions` / `trigger`) behind `enable_actions=True`; 4.10
+  builds raise `ActionsUnsupported`.
+- JSONL record/replay (`RecordingWriter`, `sc-telemetry record` / `replay`).
+- Mock gRPC server (`sc-telemetry mock-server`) for tests and local development.
+- CLI: `doctor`, `watch`, `record`, `replay`, `mock`, `mock-server`,
+  `extract-schema`.
+- Optional schema extractor that reads FileDescriptorProtos from the user's
+  own `StarCitizen.exe` (adapted from voidput/sc-telemetry, MIT).
+
+### Changed
+
+- Package version 0.1.0. Models remain provisional.
+
+## [0.0.1] - 2026-12-08
+
+### Added
+
+- Initial skeleton release.
+- Typed, provisional dataclass models for the documented telemetry categories:
+  player (vitals, state, environment), vehicle (ship) status, weapons, events,
+  force feedback and turret.
+- `TelemetryFrame`, the top-level snapshot for one stream frame.
+- `mock_stream()` generator that yields deterministic sample frames for
+  development and testing without the game running.
+- `strip_entity_id()` helper for names that carry a trailing entity id.
+- Test suite and CI (lint + tests on Python 3.10-3.13).
+
+[Unreleased]: https://github.com/Wild-Knight-Squadron/sc-telemetry/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Wild-Knight-Squadron/sc-telemetry/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Wild-Knight-Squadron/sc-telemetry/compare/v0.0.1...v0.1.0
+[0.0.1]: https://github.com/Wild-Knight-Squadron/sc-telemetry/releases/tag/v0.0.1

@@ -12,15 +12,26 @@ __all__ = [
 
 
 class TelemetryError(Exception):
-    """Base class for live-client errors."""
+    """Base class for live-client errors.
+
+    Catch this to handle any library error without catching ``ImportError``
+    (missing ``grpc`` extra) or gRPC ``UNAUTHENTICATED``.
+    """
 
 
 class TelemetryDecodeError(TelemetryError):
-    """A stream frame could not be decoded as protobuf."""
+    """A stream frame could not be decoded as protobuf.
+
+    The live client skips the frame, increments ``decode_errors``, and
+    continues. It does **not** reconnect on this error.
+    """
 
 
 class ActionsDisabled(TelemetryError):
-    """Action RPCs were called without ``enable_actions=True``."""
+    """Action RPCs were called without ``enable_actions=True``.
+
+    Construct the client with ``TelemetryConfig(enable_actions=True)``.
+    """
 
 
 class ActionsUnsupported(TelemetryError):

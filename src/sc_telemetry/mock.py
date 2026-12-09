@@ -1,7 +1,7 @@
 """Deterministic mock telemetry stream.
 
 Yields sample :class:`~sc_telemetry.models.TelemetryFrame` objects so tools
-(MFD panels, SENTRY fleet views, tests) can be developed without Star Citizen
+(MFD panels, overlays, tests) can be developed without Star Citizen
 running. The values are made up for illustration; they are not a recording.
 
 The scenario loops through four phases:

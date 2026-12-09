@@ -50,6 +50,7 @@ class TelemetryConfig:
     #: Expose ``ListTriggerableActions`` / ``TriggerGameAction``. Off by default:
     #: 4.10 is read-only, and triggering inputs is a real gameplay side-effect.
     enable_actions: bool = False
+    #: Reconnect with backoff when the stream ends (game exit) or the port is down.
     reconnect: bool = True
     backoff_initial: float = 0.5
     backoff_max: float = 10.0
@@ -58,9 +59,11 @@ class TelemetryConfig:
 
     @property
     def target(self) -> str:
+        """``host:port`` string passed to gRPC."""
         return f"{self.host}:{self.port}"
 
     def metadata(self) -> tuple[tuple[str, str], ...]:
+        """gRPC metadata tuples, including Bearer passphrase when set."""
         if not self.passphrase:
             return ()
         return (("authorization", f"Bearer {self.passphrase}"),)

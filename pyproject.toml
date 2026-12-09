@@ -46,10 +46,21 @@ packages = ["src/sc_telemetry"]
 include = [
   "/src",
   "/tests",
+  "/docs",
+  "/examples",
+  "/scripts",
   "/README.md",
   "/LICENSE",
   "/CHANGELOG.md",
+  "/AGENTS.md",
+  "/CLAUDE.md",
+  "/llms.txt",
+  "/llms-full.txt",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"examples/*.py" = ["E402"]
+"scripts/gen_field_ref.py" = ["E501"]
 
 [tool.ruff]
 line-length = 100
