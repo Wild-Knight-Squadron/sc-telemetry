@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sc-telemetry"
-version = "0.0.1"
-description = "Unofficial Python client for the Star Citizen local telemetry gRPC service (early development)"
+version = "0.2.0"
+description = "Unofficial Python client for the Star Citizen local telemetry gRPC service"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -28,6 +28,10 @@ dependencies = []
 
 [project.optional-dependencies]
 grpc = ["grpcio>=1.60", "protobuf>=4.25"]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[project.scripts]
+sc-telemetry = "sc_telemetry.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Wild-Knight-Squadron/sc-telemetry"

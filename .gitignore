@@ -21,10 +21,13 @@ env/
 .coverage
 htmlcov/
 
-# Generated protobuf code (schema is extracted from the user's own game install)
+# Generated protobuf / extracted schema (never commit CIG-derived files)
 *_pb2.py
 *_pb2.pyi
 *_pb2_grpc.py
+.extracted/
+.tmp/
+*.desc
 
 # Editors / OS
 .idea/
