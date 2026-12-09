@@ -7,18 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- Markdown docs under `docs/` (getting started, enabling, concepts,
-  generated field reference, CLI, recording, errors, actions, testing,
-  troubleshooting, FAQ).
-- Cookbook examples: vitals HUD, low-vitals alert, ship status panel,
-  headless MFD skeleton, async debounced annunciators, record/analyze,
-  5.0 action trigger, seat/ship change detection.
-- AI-tool files: `AGENTS.md`, `llms.txt`, `llms-full.txt`, `CLAUDE.md`,
-  `.cursor/rules`.
-- CI runs the cookbook examples against the mock stream / mock gRPC
-  server and checks relative Markdown links.
+- README links are now absolute GitHub URLs so they work on PyPI.
 
 ## [0.2.0] - 2026-12-09
 
@@ -40,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `watch --rate` / `--changes`; more vitals and environment in the live view.
 - mmap-based `extract-schema`. Schema-driven random round-trip test (skipped
   in CI unless a local `telemetry.desc` is present).
+- Markdown docs under `docs/` (getting started, enabling, concepts,
+  generated field reference, CLI, recording, errors, actions, testing,
+  troubleshooting, FAQ).
+- Cookbook examples: vitals HUD, low-vitals alert, ship status panel,
+  headless MFD skeleton, async debounced annunciators, record/analyze,
+  5.0 action trigger, seat/ship change detection.
+- AI-tool files: `AGENTS.md`, `llms.txt`, `llms-full.txt`, `CLAUDE.md`,
+  `.cursor/rules`.
+- CI runs the cookbook examples against the mock stream / mock gRPC
+  server and checks relative Markdown links.
 
 ### Fixed
 
@@ -53,7 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Package version 0.2.0. Models remain provisional.
 
-## [0.1.0] - 2026-12-08
+## 0.1.0 - 2026-12-08
+
+Internal milestone; not published to PyPI and not tagged in git.
 
 ### Added
 
@@ -92,6 +95,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Test suite and CI (lint + tests on Python 3.10-3.13).
 
 [Unreleased]: https://github.com/Wild-Knight-Squadron/sc-telemetry/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/Wild-Knight-Squadron/sc-telemetry/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/Wild-Knight-Squadron/sc-telemetry/compare/v0.0.1...v0.1.0
-[0.0.1]: https://github.com/Wild-Knight-Squadron/sc-telemetry/releases/tag/v0.0.1
+[0.2.0]: https://github.com/Wild-Knight-Squadron/sc-telemetry/releases/tag/v0.2.0
+[0.0.1]: https://pypi.org/project/sc-telemetry/0.0.1/

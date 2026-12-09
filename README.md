@@ -89,7 +89,7 @@ sc-telemetry doctor               # --prefix for Wine / LUG
 sc-telemetry watch --rate 10
 ```
 
-Full steps: [docs/enabling.md](docs/enabling.md).
+Full steps: [docs/enabling.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/enabling.md).
 
 ## CLI
 
@@ -102,25 +102,25 @@ Full steps: [docs/enabling.md](docs/enabling.md).
 | `sc-telemetry mock` / `mock-server` | No game |
 | `sc-telemetry extract-schema --out DIR` | Optional: descriptors from **your** exe |
 
-See [docs/cli.md](docs/cli.md).
+See [docs/cli.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/cli.md).
 
 ## Docs
 
 | Doc | What |
 |---|---|
-| [docs/getting-started.md](docs/getting-started.md) | Install, first stream, mock |
-| [docs/enabling.md](docs/enabling.md) | Windows / Wine / LUG, 4.10 vs 5.0 |
-| [docs/concepts.md](docs/concepts.md) | Snapshots, presence, FLT_MAX, seat lag, units |
-| [docs/field-reference.md](docs/field-reference.md) | Every model field |
-| [docs/cli.md](docs/cli.md) | Commands and flags |
-| [docs/recording.md](docs/recording.md) | JSONL v1/v2, gzip, redact |
-| [docs/errors.md](docs/errors.md) | Reconnect vs skip vs fatal |
-| [docs/actions.md](docs/actions.md) | 5.0 TriggerGameAction (opt-in) |
-| [docs/testing.md](docs/testing.md) | mock, mock-server, replay |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | doctor output |
-| [docs/faq.md](docs/faq.md) | Short answers |
-| [examples/](examples/) | Runnable cookbooks |
-| [AGENTS.md](AGENTS.md) | Instructions for coding agents |
+| [docs/getting-started.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/getting-started.md) | Install, first stream, mock |
+| [docs/enabling.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/enabling.md) | Windows / Wine / LUG, 4.10 vs 5.0 |
+| [docs/concepts.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/concepts.md) | Snapshots, presence, FLT_MAX, seat lag, units |
+| [docs/field-reference.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/field-reference.md) | Every model field |
+| [docs/cli.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/cli.md) | Commands and flags |
+| [docs/recording.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/recording.md) | JSONL v1/v2, gzip, redact |
+| [docs/errors.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/errors.md) | Reconnect vs skip vs fatal |
+| [docs/actions.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/actions.md) | 5.0 TriggerGameAction (opt-in) |
+| [docs/testing.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/testing.md) | mock, mock-server, replay |
+| [docs/troubleshooting.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/troubleshooting.md) | doctor output |
+| [docs/faq.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/docs/faq.md) | Short answers |
+| [examples/](https://github.com/Wild-Knight-Squadron/sc-telemetry/tree/main/examples) | Runnable cookbooks |
+| [AGENTS.md](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/AGENTS.md) | Instructions for coding agents |
 
 ## Known gaps
 
@@ -156,5 +156,5 @@ and the in-process mock gRPC server.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Schema extraction / install discovery adapted
+MIT. See [LICENSE](https://github.com/Wild-Knight-Squadron/sc-telemetry/blob/main/LICENSE). Schema extraction / install discovery adapted
 from [voidput/sc-telemetry](https://github.com/voidput/sc-telemetry) (MIT).
