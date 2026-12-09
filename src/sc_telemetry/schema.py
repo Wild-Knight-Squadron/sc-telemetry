@@ -18,7 +18,7 @@ import pathlib
 from typing import Any
 
 from .exceptions import SchemaNotFound
-from .paths import find_exe, find_sc_dir
+from .paths import find_exe, find_sc_dir, find_wine_prefix
 
 __all__ = ["cache_dir", "extract", "extract_to", "render_proto"]
 
@@ -105,34 +105,44 @@ def extract(exe: str | os.PathLike[str], prefix: str = PREFIX) -> dict[str, Any]
         ) from exc
 
     needle = prefix.encode()
-    blob = pathlib.Path(exe).read_bytes()
     seen: dict[str, Any] = {}
-    i = 0
-    while True:
-        i = blob.find(needle, i)
-        if i < 0:
-            break
-        for back in (2, 3):
-            start = i - back
-            if start < 0 or blob[start] != 0x0A:
-                continue
-            try:
-                length, name_at = _varint(blob, start + 1)
-            except ValueError:
-                continue
-            if name_at != i:
-                continue
-            end = _walk_fdp(blob, start)
-            fd = descriptor_pb2.FileDescriptorProto()
-            try:
-                fd.ParseFromString(blob[start:end])
-            except Exception:
-                continue
-            if fd.name.startswith(prefix) and (fd.message_type or fd.service or fd.enum_type):
-                encoded = fd.SerializeToString()
-                if fd.name not in seen or len(encoded) > len(seen[fd.name].SerializeToString()):
-                    seen[fd.name] = fd
-        i += 1
+    path = pathlib.Path(exe)
+    with path.open("rb") as fh:
+        import mmap
+
+        size = path.stat().st_size
+        if size == 0:
+            raise SchemaNotFound(f"empty executable {exe}")
+        with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as blob:
+            i = 0
+            while True:
+                i = blob.find(needle, i)
+                if i < 0:
+                    break
+                for back in (2, 3):
+                    start = i - back
+                    if start < 0 or blob[start] != 0x0A:
+                        continue
+                    try:
+                        length, name_at = _varint(blob, start + 1)
+                    except ValueError:
+                        continue
+                    if name_at != i:
+                        continue
+                    end = _walk_fdp(blob, start)
+                    fd = descriptor_pb2.FileDescriptorProto()
+                    try:
+                        fd.ParseFromString(blob[start:end])
+                    except Exception:
+                        continue
+                    if fd.name.startswith(prefix) and (
+                        fd.message_type or fd.service or fd.enum_type
+                    ):
+                        encoded = fd.SerializeToString()
+                        prev = seen.get(fd.name)
+                        if prev is None or len(encoded) > len(prev.SerializeToString()):
+                            seen[fd.name] = fd
+                i += 1
     if MARKER not in seen and not seen:
         raise SchemaNotFound(f"no telemetry schema found in {exe}")
     if MARKER not in seen:
@@ -284,14 +294,16 @@ def _exe_key(exe: pathlib.Path) -> str:
 
 
 def resolve_exe(
-    explicit: str | os.PathLike[str] | None = None, sc_dir=None, channel: str | None = None
+    explicit: str | os.PathLike[str] | None = None,
+    sc_dir=None,
+    channel: str | None = None,
+    prefix: str | os.PathLike[str] | None = None,
 ):
     if explicit:
         return pathlib.Path(explicit).expanduser()
     env_exe = os.environ.get("SC_TELEMETRY_EXE") or os.environ.get("SCTELEMETRY_EXE")
     if env_exe:
         return pathlib.Path(env_exe).expanduser()
-    found = find_exe(
-        find_sc_dir(sc_dir) if not isinstance(sc_dir, pathlib.Path) else sc_dir, channel
-    )
-    return found
+    wine = find_wine_prefix(prefix)
+    install = sc_dir if isinstance(sc_dir, pathlib.Path) else find_sc_dir(sc_dir, prefix=wine)
+    return find_exe(install, channel, prefix=wine)

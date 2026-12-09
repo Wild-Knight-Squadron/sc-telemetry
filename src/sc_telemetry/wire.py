@@ -2,8 +2,8 @@
 
 The field numbers, types and enum names below are a community reconstruction of
 the wire format (see the project README). This module does **not** ship CIG
-``.proto`` files or generated stubs. Unknown tags are skipped (and, at the
-top-level frame, recorded on :attr:`~sc_telemetry.models.TelemetryFrame.unknown_fields`).
+``.proto`` files or generated stubs. Unknown tags are recorded on
+``unknown_fields`` at every nesting level.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import struct
 from collections.abc import Iterator
 from typing import Any
 
+from .exceptions import TelemetryDecodeError
 from .models import (
     ActorCrewRole,
     ActorEnvironment,
@@ -93,7 +94,7 @@ def decode_varint(data: bytes, i: int) -> tuple[int, int]:
     shift = 0
     while True:
         if i >= len(data):
-            raise ValueError("truncated varint")
+            raise TelemetryDecodeError("truncated varint")
         b = data[i]
         i += 1
         result |= (b & 0x7F) << shift
@@ -101,7 +102,7 @@ def decode_varint(data: bytes, i: int) -> tuple[int, int]:
             return result, i
         shift += 7
         if shift > 63:
-            raise ValueError("varint too long")
+            raise TelemetryDecodeError("varint too long")
 
 
 def _to_int64(n: int) -> int:
@@ -133,22 +134,22 @@ def iter_fields(
             yield field, wt, val
         elif wt == _WT_FIXED64:
             if i + 8 > limit:
-                raise ValueError("truncated fixed64")
+                raise TelemetryDecodeError("truncated fixed64")
             yield field, wt, data[i : i + 8]
             i += 8
         elif wt == _WT_LEN:
             ln, i = decode_varint(data, i)
             if i + ln > limit:
-                raise ValueError("truncated length-delimited field")
+                raise TelemetryDecodeError("truncated length-delimited field")
             yield field, wt, data[i : i + ln]
             i += ln
         elif wt == _WT_FIXED32:
             if i + 4 > limit:
-                raise ValueError("truncated fixed32")
+                raise TelemetryDecodeError("truncated fixed32")
             yield field, wt, data[i : i + 4]
             i += 4
         else:
-            raise ValueError(f"unsupported wire type {wt} at field {field}")
+            raise TelemetryDecodeError(f"unsupported wire type {wt} at field {field}")
 
 
 def _f32(raw: bytes) -> float:
@@ -253,8 +254,10 @@ ACTION_STATUS = _enum_map(
 )
 
 # ---------------------------------------------------------------------------
-# Message specs: field_number -> (attr, kind, extra)
+# Message specs: field_number -> (attr, kind, extra) or (attr, kind, extra, optional)
 # kind: bool, int32, int64, uint32, float, string, enum, msg, repeated_msg, repeated_float
+# A 4th True marks proto3 `optional` / presence (keep None when omitted).
+# Nested messages always have presence.
 # ---------------------------------------------------------------------------
 
 GAUGE = {
@@ -310,9 +313,9 @@ ANNUNCIATORS = {
 }
 FLIGHT_STATE = {
     1: ("is_landed", "bool", None),
-    2: ("gear", "enum", DEPLOYMENT),
-    3: ("vtol", "enum", DEPLOYMENT),
-    4: ("transformation", "enum", DEPLOYMENT),
+    2: ("gear", "enum", DEPLOYMENT, True),
+    3: ("vtol", "enum", DEPLOYMENT, True),
+    4: ("transformation", "enum", DEPLOYMENT, True),
 }
 BOOST = {
     1: ("engaged", "bool", None),
@@ -463,7 +466,7 @@ LIST_ACTIONS_RESPONSE = {
 }
 TRIGGER_REQUEST = {
     1: ("action_name", "string", None),
-    2: ("hold_ms", "uint32", None),
+    2: ("hold_ms", "uint32", None, True),
 }
 TRIGGER_RESPONSE = {
     1: ("status", "enum", ACTION_STATUS),
@@ -523,25 +526,70 @@ def _decode_scalar(kind: str, wt: int, raw: Any, extra: Any) -> Any:
     if kind == "enum":
         number = raw if wt == _WT_VARINT else 0
         return _decode_enum(number, extra)
-    raise ValueError(f"unknown scalar kind {kind}")
+    raise TelemetryDecodeError(f"unknown scalar kind {kind}")
 
 
-def _decode_message(data: bytes, spec: dict, cls: type, *, capture_unknown: bool = False) -> Any:
+def _field_info(entry: tuple) -> tuple[str, str, Any, bool]:
+    name, kind, extra = entry[0], entry[1], entry[2]
+    if len(entry) > 3:
+        optional = bool(entry[3])
+    else:
+        optional = kind in ("msg", "repeated_msg", "repeated_float")
+    return name, kind, extra, optional
+
+
+def _proto3_default(kind: str, extra: Any) -> Any:
+    if kind == "bool":
+        return False
+    if kind in ("int32", "int64", "uint32"):
+        return 0
+    if kind == "float":
+        return 0.0
+    if kind == "string":
+        return ""
+    if kind == "enum":
+        return extra.get(0, "UNSPECIFIED")
+    return None
+
+
+def _is_proto3_default(kind: str, value: Any, extra: Any) -> bool:
+    if kind == "bool":
+        return value is False
+    if kind in ("int32", "int64", "uint32"):
+        return value == 0
+    if kind == "float":
+        return value == 0.0
+    if kind == "string":
+        return value == ""
+    if kind == "enum":
+        return _encode_enum(value, extra) == 0
+    return False
+
+
+def _decode_message(data: bytes, spec: dict, cls: type, *, capture_unknown: bool = True) -> Any:
     kwargs: dict[str, Any] = {}
     unknown: dict[int, Any] = {}
-    for fn, wt, raw in iter_fields(data):
+    try:
+        fields_iter = list(iter_fields(data))
+    except TelemetryDecodeError:
+        raise
+    except (ValueError, struct.error) as exc:
+        raise TelemetryDecodeError(str(exc)) from exc
+    for fn, wt, raw in fields_iter:
         info = spec.get(fn)
         if info is None:
             if capture_unknown:
                 unknown[fn] = _unknown_value(wt, raw)
             continue
-        name, kind, extra = info
+        name, kind, extra, _optional = _field_info(info)
         if kind == "msg":
             nspec, ncls = extra
-            kwargs[name] = _decode_message(raw, nspec, ncls)
+            kwargs[name] = _decode_message(raw, nspec, ncls, capture_unknown=capture_unknown)
         elif kind == "repeated_msg":
             nspec, ncls = extra
-            kwargs.setdefault(name, []).append(_decode_message(raw, nspec, ncls))
+            kwargs.setdefault(name, []).append(
+                _decode_message(raw, nspec, ncls, capture_unknown=capture_unknown)
+            )
         elif kind == "repeated_float":
             values = kwargs.setdefault(name, [])
             if wt == _WT_LEN:
@@ -554,8 +602,18 @@ def _decode_message(data: bytes, spec: dict, cls: type, *, capture_unknown: bool
                 values.append(_f64(raw))
         else:
             kwargs[name] = _decode_scalar(kind, wt, raw, extra)
-    obj = cls(**kwargs)
-    if capture_unknown and unknown:
+    for _fn, entry in spec.items():
+        name, kind, extra, optional = _field_info(entry)
+        if name in kwargs or optional:
+            continue
+        default = _proto3_default(kind, extra)
+        if default is not None:
+            kwargs[name] = default
+    try:
+        obj = cls(**kwargs)
+    except TypeError as exc:
+        raise TelemetryDecodeError(f"cannot build {cls.__name__}: {exc}") from exc
+    if capture_unknown and unknown and hasattr(obj, "unknown_fields"):
         obj.unknown_fields = unknown
     return obj
 
@@ -593,12 +651,13 @@ def _encode_scalar(field: int, kind: str, value: Any, extra: Any) -> bytes:
         return _tag(field, _WT_LEN) + _ld(payload)
     if kind == "enum":
         return _tag(field, _WT_VARINT) + encode_varint(_encode_enum(value, extra))
-    raise ValueError(f"unknown scalar kind {kind}")
+    raise TelemetryDecodeError(f"unknown scalar kind {kind}")
 
 
 def _encode_message(obj: Any, spec: dict) -> bytes:
     parts: list[bytes] = []
-    for fn, (name, kind, extra) in sorted(spec.items()):
+    for fn, entry in sorted(spec.items()):
+        name, kind, extra, optional = _field_info(entry)
         val = getattr(obj, name, None)
         if val is None:
             continue
@@ -619,13 +678,20 @@ def _encode_message(obj: Any, spec: dict) -> bytes:
             packed = b"".join(_pack_f32(x) for x in val)
             parts.append(_tag(fn, _WT_LEN) + _ld(packed))
         else:
+            if not optional and _is_proto3_default(kind, val, extra):
+                continue
             parts.append(_encode_scalar(fn, kind, val, extra))
     return b"".join(parts)
 
 
 def decode_stream_response(data: bytes) -> TelemetryFrame:
     """Decode one ``TelemetryStreamResponse`` into a :class:`TelemetryFrame`."""
-    return _decode_message(data, STREAM_RESPONSE, TelemetryFrame, capture_unknown=True)
+    try:
+        return _decode_message(data, STREAM_RESPONSE, TelemetryFrame, capture_unknown=True)
+    except TelemetryDecodeError:
+        raise
+    except (ValueError, struct.error) as exc:
+        raise TelemetryDecodeError(str(exc)) from exc
 
 
 def encode_stream_response(frame: TelemetryFrame) -> bytes:

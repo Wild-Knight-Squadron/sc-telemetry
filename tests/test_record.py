@@ -61,3 +61,47 @@ def test_paced_replay_sleeps(tmp_path: Path):
     out = list(paced_replay(records, speed=2.0, sleep=slept.append))
     assert len(out) == 2
     assert slept == [0.1]
+
+
+def test_gzip_and_raw_roundtrip(tmp_path: Path):
+    from sc_telemetry.record import RECORDING_VERSION
+    from sc_telemetry.wire import encode_stream_response
+
+    path = tmp_path / "session.jsonl.gz"
+    frame = sample_frame(2)
+    blob = encode_stream_response(frame)
+    frame.raw = blob
+    with RecordingWriter(path, source="mock", raw=True) as rec:
+        rec.write(frame, t=0.0, raw=blob)
+    header = read_header(path)
+    assert header["version"] == RECORDING_VERSION
+    assert header["gzip"] is True
+    replayed = list(iter_recording(path, prefer_raw=True))
+    assert len(replayed) == 1
+    _t, back = replayed[0]
+    assert back.vehicle is not None
+    assert back.raw == blob
+    # version 1 (no raw, uncompressed) still replays
+    old = tmp_path / "v1.jsonl"
+    old.write_text(
+        json.dumps({"_type": "sc-telemetry-recording", "version": 1})
+        + "\n"
+        + json.dumps({"t": 0, "frame": sample_frame(0).to_dict()})
+        + "\n",
+        encoding="utf-8",
+    )
+    assert list(replay_frames(old))[0].actor is not None
+
+
+def test_redact_strips_uec_balance(tmp_path: Path):
+    from sc_telemetry.record import redact_frame
+
+    frame = sample_frame(0)
+    assert frame.actor.state.uec_balance == 123456
+    redacted = redact_frame(frame)
+    assert redacted.actor.state.uec_balance is None
+    path = tmp_path / "redacted.jsonl"
+    with RecordingWriter(path, redact=True) as rec:
+        rec.write(frame, t=0)
+    _t, back = next(iter_recording(path))
+    assert back.actor.state.uec_balance is None

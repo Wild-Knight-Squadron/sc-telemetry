@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from sc_telemetry import (
     ActorFrame,
     ActorState,
@@ -8,7 +10,9 @@ from sc_telemetry import (
     TelemetryFrame,
     VehicleFrame,
     VehicleState,
+    entity_id,
     is_absent_altitude,
+    short_enum_label,
     strip_entity_id,
 )
 from sc_telemetry.models import GameEvent, GameEventType
@@ -62,6 +66,50 @@ def test_strip_entity_id():
     )
     assert strip_entity_id("S3") == "S3"
     assert strip_entity_id(None) is None
+    gladius = "AEGS_Gladius_Dunlevy_937825389510"
+    assert strip_entity_id(gladius) == "AEGS_Gladius_Dunlevy"
+    assert entity_id(gladius) == 937825389510
+    assert entity_id("AEGS_Gladius_SCItem_Seat_Pilot_937825389536") == 937825389536
+    assert entity_id("KBAR_BallisticCannon_S3_937825389557") == 937825389557
+    assert entity_id("AEGS_Gladius") is None
+    ship = VehicleState(name=gladius, class_name="AEGS_Gladius")
+    assert ship.entity_id == 937825389510
+    assert ship.vehicle_id == 937825389510
+    seat = ActorState(seat_name="AEGS_Gladius_SCItem_Seat_Pilot_937825389536")
+    assert seat.entity_id == 937825389536
+    assert seat.seat_id == 937825389536
+
+
+def test_short_enum_label_keeps_enter_vs_leave():
+    from sc_telemetry.models import ActorLocomotion, GameEventType
+
+    assert short_enum_label(GameEventType.ACTOR_ENTER_SEAT) == "ACTOR_ENTER_SEAT"
+    assert short_enum_label(GameEventType.ACTOR_LEAVE_SEAT) == "ACTOR_LEAVE_SEAT"
+    assert short_enum_label(ActorLocomotion.ON_FOOT) == "ON_FOOT"
+    assert short_enum_label(None) == "—"
+
+
+def test_heading_normalized_maps_360_to_0():
+    from sc_telemetry.models import VehicleFlightInstruments
+
+    inst = VehicleFlightInstruments(heading=360.0)
+    assert inst.heading == 360.0
+    assert inst.heading_normalized == 0.0
+    assert VehicleFlightInstruments(heading=0.0).heading_normalized == 0.0
+    assert VehicleFlightInstruments(heading=9.1).heading_normalized == pytest.approx(9.1)
+
+
+def test_percent_helpers_and_5_0_fields():
+    vitals = ActorVitals(
+        health=Gauge(80.0, 100.0), oxygen=Gauge(0.5, 1.0), hunger=Gauge(40.0, 100.0)
+    )
+    assert vitals.health_percent == 80.0
+    assert vitals.oxygen_percent == 50.0
+    assert vitals.hunger_percent == 40.0
+    ship = VehicleState(class_name="AEGS_Gladius")
+    assert ship.shields is None
+    assert ship.health is None
+    assert ship.master_mode is None
 
 
 def test_absent_altitude_sentinel():

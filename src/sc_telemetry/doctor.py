@@ -17,6 +17,8 @@ from .paths import (
     find_game_log,
     find_sc_dir,
     find_user_cfg,
+    find_wine_prefix,
+    read_wine_env,
 )
 
 __all__ = ["Check", "DoctorReport", "run_doctor"]
@@ -136,7 +138,28 @@ def _user_cfg_check(path: Path | None) -> Check:
     )
 
 
-def _env_check() -> Check:
+def _env_check(prefix: Path | None = None) -> Check:
+    if prefix is not None:
+        wine_env = read_wine_env(prefix)
+        value = wine_env.get("GRPC_CLIENT_SERVER_ENABLED")
+        if value and value.lower() not in {"0", "false", "no"}:
+            return Check(
+                "GRPC_CLIENT_SERVER_ENABLED",
+                True,
+                f"Wine HKCU\\\\Environment in {prefix} is {value!r}",
+            )
+        if value:
+            return Check(
+                "GRPC_CLIENT_SERVER_ENABLED",
+                False,
+                f"Wine registry has GRPC_CLIENT_SERVER_ENABLED={value!r} (want true)",
+            )
+        return Check(
+            "GRPC_CLIENT_SERVER_ENABLED",
+            False,
+            f"not set in {prefix}/user.reg HKCU\\\\Environment. On 4.10 LIVE "
+            "the launcher must inherit GRPC_CLIENT_SERVER_ENABLED=true",
+        )
     value = os.environ.get("GRPC_CLIENT_SERVER_ENABLED")
     if value:
         return Check(
@@ -196,15 +219,21 @@ def run_doctor(
     port: int = DEFAULT_PORT,
     sc_dir: str | Path | None = None,
     channel: str | None = None,
+    prefix: str | Path | None = None,
 ) -> DoctorReport:
-    install = find_sc_dir(sc_dir)
+    wine = find_wine_prefix(prefix)
+    install = find_sc_dir(sc_dir, prefix=wine)
     ch = (channel or default_channel(install)).upper()
     if ch not in CHANNELS and channel:
         ch = channel.upper()
     report = DoctorReport(host=host, port=port, sc_dir=install, channel=ch)
     listening, detail = _port_open(host, port)
     report.checks.append(Check("port", listening, detail))
-    report.checks.append(_env_check())
+    if wine is not None:
+        report.checks.append(
+            Check("wine prefix", True, str(wine)),
+        )
+    report.checks.append(_env_check(wine if sys.platform != "win32" else None))
     log_path = find_game_log(install, ch)
     report.checks.append(_game_log_hints(log_path))
     cfg_path = find_user_cfg(install, ch)
@@ -214,7 +243,7 @@ def run_doctor(
             Check(
                 "install",
                 False,
-                f"StarCitizen folder not found. Searched: {describe_search(sc_dir)}",
+                f"StarCitizen folder not found. Searched: {describe_search(sc_dir, prefix=wine)}",
             )
         )
     report.hints = _enable_hints(linux=sys.platform != "win32")

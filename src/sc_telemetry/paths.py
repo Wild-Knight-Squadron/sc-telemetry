@@ -14,6 +14,7 @@ import sys
 
 __all__ = [
     "CHANNELS",
+    "LUG_WINEDIR_CONF",
     "channel_dir",
     "default_channel",
     "describe_search",
@@ -21,8 +22,12 @@ __all__ = [
     "find_game_log",
     "find_sc_dir",
     "find_user_cfg",
+    "find_wine_prefix",
     "is_install",
+    "read_wine_env",
 ]
+
+LUG_WINEDIR_CONF = ("starcitizen-lug", "winedir.conf")
 
 CHANNELS = ("LIVE", "PTU", "HOTFIX", "EPTU", "TECH-PREVIEW")
 DEFAULT_CHANNEL = "LIVE"
@@ -69,12 +74,76 @@ def _launcher_dirs(appdata: str | None) -> list[pathlib.Path]:
     return found
 
 
+def find_wine_prefix(
+    explicit: str | os.PathLike[str] | None = None,
+    env: dict[str, str] | None = None,
+    home: pathlib.Path | None = None,
+) -> pathlib.Path | None:
+    """Resolve a Wine prefix: ``--prefix``, ``WINEPREFIX``, then LUG Helper.
+
+    LUG Helper writes the prefix to ``~/.config/starcitizen-lug/winedir.conf``
+    (Joe's install is ``/games/star-citizen``).
+    """
+    env = os.environ if env is None else env
+    home = pathlib.Path(home) if home is not None else pathlib.Path.home()
+    if explicit:
+        return pathlib.Path(explicit).expanduser()
+    if env.get("WINEPREFIX"):
+        return pathlib.Path(env["WINEPREFIX"]).expanduser()
+    xdg = env.get("XDG_CONFIG_HOME")
+    config = pathlib.Path(xdg) if xdg else home / ".config"
+    conf = config.joinpath(*LUG_WINEDIR_CONF)
+    try:
+        text = conf.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return pathlib.Path(line).expanduser()
+    return None
+
+
+def read_wine_env(prefix: str | os.PathLike[str] | None) -> dict[str, str]:
+    """Parse ``HKCU\\Environment`` from ``<prefix>/user.reg``."""
+    if prefix is None:
+        return {}
+    path = pathlib.Path(prefix) / "user.reg"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    found: dict[str, str] = {}
+    in_env = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().strip("'")
+            in_env = section.replace("\\\\", "\\").rstrip("\\") in {
+                "Environment",
+                "Software\\Wine\\Environment",
+            }
+            continue
+        if not in_env or "=" not in line or not line.startswith('"'):
+            continue
+        key, _, rest = line.partition("=")
+        key = key.strip().strip('"')
+        rest = rest.strip()
+        if rest.startswith("str("):
+            rest = rest.split(":", 1)[-1]
+        value = rest.strip().strip('"')
+        if key:
+            found[key] = value
+    return found
+
+
 def candidates(
     env: dict[str, str] | None = None,
     platform: str | None = None,
     home: pathlib.Path | None = None,
     mounts: tuple[str, ...] = ("/mnt", "/media", "/run/media"),
     drives: list[str] | None = None,
+    prefix: str | os.PathLike[str] | None = None,
 ) -> list[pathlib.Path]:
     env = os.environ if env is None else env
     platform = platform or sys.platform
@@ -100,8 +169,9 @@ def candidates(
             add(p)
         return out
 
-    if env.get("WINEPREFIX"):
-        add(pathlib.Path(env["WINEPREFIX"]).expanduser().joinpath(*WINE_REL))
+    wine = find_wine_prefix(prefix, env=env, home=home)
+    if wine is not None:
+        add(wine.joinpath(*WINE_REL))
     add(home.joinpath("Games", "star-citizen", *WINE_REL))
     add(home.joinpath(".wine", *WINE_REL))
     if platform == "darwin":
@@ -134,24 +204,27 @@ def candidates(
 
 
 def find_sc_dir(
-    explicit: str | os.PathLike[str] | None = None, env: dict[str, str] | None = None, **kw
+    explicit: str | os.PathLike[str] | None = None,
+    env: dict[str, str] | None = None,
+    prefix: str | os.PathLike[str] | None = None,
+    **kw,
 ) -> pathlib.Path | None:
     env = os.environ if env is None else env
     chosen = explicit or env.get("SC_DIR")
     if chosen:
         return pathlib.Path(chosen).expanduser()
-    for path in candidates(env=env, **kw):
+    for path in candidates(env=env, prefix=prefix, **kw):
         if is_install(path):
             return path
     return None
 
 
-def searched(explicit=None, env=None, **kw) -> list[pathlib.Path]:
+def searched(explicit=None, env=None, prefix=None, **kw) -> list[pathlib.Path]:
     env = os.environ if env is None else env
     chosen = explicit or env.get("SC_DIR")
     if chosen:
         return [pathlib.Path(chosen).expanduser()]
-    return candidates(env=env, **kw)
+    return candidates(env=env, prefix=prefix, **kw)
 
 
 def _mtime(path: pathlib.Path) -> float:
@@ -191,8 +264,13 @@ def channel_dir(
 
 
 def find_exe(
-    sc_dir: pathlib.Path | None = None, channel: str | None = None, env=None
+    sc_dir: pathlib.Path | None = None,
+    channel: str | None = None,
+    env=None,
+    prefix: str | os.PathLike[str] | None = None,
 ) -> pathlib.Path | None:
+    if sc_dir is None:
+        sc_dir = find_sc_dir(env=env, prefix=prefix)
     folder = channel_dir(sc_dir, channel, env=env)
     if folder is None:
         return None

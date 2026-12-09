@@ -37,8 +37,12 @@ def test_sync_stream_decodes_mock_frames(server):
     with TelemetryClient(cfg) as client:
         frames = list(client.stream(count=4, reconnect=False))
     assert len(frames) == 4
-    assert frames[0].to_dict() == sample_frame(0).to_dict()
+    assert frames[0].actor is not None
+    assert frames[0].actor.vitals is not None
+    assert frames[0].actor.vitals.health is not None
+    assert frames[0].actor.vitals.health.current == sample_frame(0).actor.vitals.health.current
     assert frames[2].vehicle is not None
+    assert frames[0].raw
 
 
 def test_callbacks_fire(server):
@@ -116,6 +120,22 @@ def test_passphrase_rejected_without_header():
         with TelemetryClient(cfg) as client:
             frames = list(client.stream(count=1, reconnect=False))
         assert frames
+    finally:
+        srv.stop()
+
+
+def test_decode_error_skips_without_reconnect():
+    srv = MockTelemetryServer(interval=0.0, loop=True, junk=b"\xff\xff")
+    srv.start()
+    seen = []
+    try:
+        cfg = TelemetryConfig(host="127.0.0.1", port=srv.bound_port, reconnect=False)
+        with TelemetryClient(cfg) as client:
+            client.on_decode_error(lambda exc, blob: seen.append(blob))
+            frames = list(client.stream(count=3, reconnect=False))
+        assert len(frames) == 3
+        assert client.decode_errors >= 1
+        assert seen
     finally:
         srv.stop()
 

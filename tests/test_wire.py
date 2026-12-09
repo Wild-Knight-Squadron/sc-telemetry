@@ -45,7 +45,11 @@ def test_roundtrip_every_scenario_frame():
         frame = sample_frame(i)
         blob = encode_stream_response(frame)
         back = decode_stream_response(blob)
-        _assert_close(back.to_dict(), frame.to_dict())
+        # proto3 implicit defaults fill omitted scalars; a second pass is stable
+        blob2 = encode_stream_response(back)
+        back2 = decode_stream_response(blob2)
+        _assert_close(back.to_dict(), back2.to_dict())
+        assert back.actor is not None
 
 
 def test_unknown_top_level_field_is_kept():
@@ -53,8 +57,8 @@ def test_unknown_top_level_field_is_kept():
     extra = encode_varint((9 << 3) | 0) + encode_varint(42)
     blob = encode_stream_response(frame) + extra
     back = decode_stream_response(blob)
-    assert back.to_dict() == frame.to_dict()
     assert back.unknown_fields.get(9) == 42
+    assert back.actor is not None
 
 
 def test_unknown_nested_field_is_skipped():
@@ -66,6 +70,7 @@ def test_unknown_nested_field_is_skipped():
     back = decode_stream_response(blob)
     assert back.actor is not None
     assert back.actor.vitals is not None
+    assert 99 in back.actor.vitals.unknown_fields
 
 
 def test_packed_repeated_floats_roundtrip():
@@ -125,3 +130,85 @@ def test_action_messages_roundtrip():
 
 def test_iter_fields_empty():
     assert list(iter_fields(b"")) == []
+
+
+def test_proto3_implicit_defaults_when_parent_present():
+    from sc_telemetry.models import ActorCrewRole, ActorLocomotion
+    from sc_telemetry.wire import _tag
+    from sc_telemetry.wire import encode_varint as enc
+
+    # actor.state with only locomotion=ON_FOOT (1); crew_role/seat omitted
+    state = _tag(1, 0) + enc(1)
+    actor = _tag(2, 2) + enc(len(state)) + state
+    blob = _tag(6, 2) + enc(len(actor)) + actor
+    back = decode_stream_response(blob)
+    assert back.actor.state.locomotion == ActorLocomotion.ON_FOOT
+    assert back.actor.state.crew_role == ActorCrewRole.UNSPECIFIED
+    assert back.actor.state.seat_name == ""
+    assert back.actor.state.uec_balance == 0
+
+
+def test_optional_enums_stay_none_and_empty_g_meter_is_present():
+    from sc_telemetry.models import (
+        VehicleFlight,
+        VehicleFlightInstruments,
+        VehicleFlightState,
+        VehicleFrame,
+        VehicleState,
+    )
+    from sc_telemetry.wire import _ld, _tag
+
+    # flight.state with only is_landed=false (omitted); gear not sent
+    flight_state = b""  # empty: is_landed defaults False, gear stays None
+    flight = _tag(1, 2) + _ld(flight_state)
+    # instruments.g_meter present but empty (tag 4, empty message)
+    g_meter = _tag(4, 2) + _ld(b"")
+    instruments = g_meter
+    flight += _tag(3, 2) + _ld(instruments)
+    vehicle_state = _tag(8, 2) + _ld(flight)
+    vehicle = _tag(2, 2) + _ld(vehicle_state)
+    blob = _tag(3, 2) + _ld(vehicle)
+    back = decode_stream_response(blob)
+    st = back.vehicle.state.flight.state
+    assert st.is_landed is False
+    assert st.gear is None
+    assert st.vtol is None
+    g = back.vehicle.state.flight.instruments.g_meter
+    assert g is not None
+    assert g.current == 0.0
+    assert g.max == 0.0
+    # absent g_meter stays None
+    frame = TelemetryFrame(
+        vehicle=VehicleFrame(
+            state=VehicleState(
+                flight=VehicleFlight(
+                    state=VehicleFlightState(is_landed=False),
+                    instruments=VehicleFlightInstruments(speed=10.0),
+                )
+            )
+        )
+    )
+    decoded = decode_stream_response(encode_stream_response(frame))
+    assert decoded.vehicle.state.flight.instruments.g_meter is None
+
+
+def test_nested_unknown_fields_roundtrip_to_dict():
+    from sc_telemetry.wire import encode_varint
+
+    extra = encode_varint((42 << 3) | 0) + encode_varint(7)
+    vitals = extra
+    actor = encode_varint((1 << 3) | 2) + encode_varint(len(vitals)) + vitals
+    blob = encode_varint((6 << 3) | 2) + encode_varint(len(actor)) + actor
+    back = decode_stream_response(blob)
+    assert back.actor.vitals.unknown_fields.get(42) == 7
+    data = back.to_dict()
+    assert data["actor"]["vitals"]["unknown_fields"]["42"] == 7
+    restored = TelemetryFrame.from_dict(data)
+    assert restored.actor.vitals.unknown_fields.get(42) == 7
+
+
+def test_truncated_frame_raises_decode_error():
+    from sc_telemetry.exceptions import TelemetryDecodeError
+
+    with pytest.raises(TelemetryDecodeError):
+        decode_stream_response(b"\x82")  # incomplete tag/varint

@@ -12,9 +12,10 @@ on the same PC. CIG has not published official documentation for it. This
 library gives Python tools a small, typed client for that stream — for example
 touch-screen MFD panels and SENTRY fleet status views.
 
-> **Status: 0.1.0.** Sync and asyncio clients, a CLI, record/replay, and a mock
+> **Status: 0.2.0.** Sync and asyncio clients, a CLI, record/replay, and a mock
 > gRPC server. All data models remain **provisional**. The live client does
-> **not** ship CIG `.proto` files or generated stubs.
+> **not** ship CIG `.proto` files or generated stubs. 0.2.0 incorporates
+> findings from live 4.10.3 LIVE captures (on foot + Gladius).
 
 ## Install
 
@@ -54,11 +55,17 @@ character, then:
 
 ```bash
 pip install -e ".[grpc]"          # from a clone; or pip install "sc-telemetry[grpc]"
-sc-telemetry doctor               # port, Game.log hints, enable steps
-sc-telemetry watch                # pretty live view (Ctrl+C to stop)
-sc-telemetry record /tmp/sc.jsonl # Ctrl+C when you have enough
-sc-telemetry replay /tmp/sc.jsonl
+sc-telemetry doctor               # port, Wine registry, Game.log, enable steps
+sc-telemetry watch --rate 10      # pretty live view (Ctrl+C to stop)
+sc-telemetry record /tmp/sc.jsonl.gz --raw --redact
+sc-telemetry replay /tmp/sc.jsonl.gz
 ```
+
+`doctor` and `extract-schema` find the Wine prefix from `--prefix`,
+`WINEPREFIX`, or LUG Helper's `~/.config/starcitizen-lug/winedir.conf`
+(for example `/games/star-citizen`). `doctor` checks
+`GRPC_CLIENT_SERVER_ENABLED` in that prefix's `user.reg`, not in this
+process's environment.
 
 Library use:
 
@@ -143,18 +150,25 @@ would be reachable on the LAN.
 
 | Command | What it does |
 |---|---|
-| `sc-telemetry doctor` | Checks `127.0.0.1:2942`, `Game.log` hints, `USER.cfg`, and prints enable steps for Windows, Wine and PTU |
-| `sc-telemetry watch` | Pretty live view (`--json`, `--once N`, `--no-reconnect`) |
-| `sc-telemetry record FILE` | Write a JSONL recording |
-| `sc-telemetry replay FILE` | Play a recording (`--speed`, `--loop`) |
+| `sc-telemetry doctor` | Checks `127.0.0.1:2942`, Wine `user.reg`, `Game.log`, `USER.cfg`, enable steps |
+| `sc-telemetry watch` | Pretty live view (`--json`, `--once N`, `--rate Hz`, `--changes`) |
+| `sc-telemetry record FILE` | JSONL recording (`.jsonl.gz` is gzip). `--raw`, `--redact`, `--duration`, `--flush-interval` |
+| `sc-telemetry replay FILE` | Play a recording (`--speed`, `--loop`, `--prefer-raw`) |
 | `sc-telemetry mock` | Print the built-in mock scenario (no game, no gRPC) |
 | `sc-telemetry mock-server` | Serve that scenario on gRPC (`--actions` for 5.0 RPCs) |
 | `sc-telemetry extract-schema --out DIR` | Optional: pull `.proto` / `telemetry.desc` out of **your** `StarCitizen.exe` |
 
 `--host`, `--port` and `--passphrase` (or `SC_TELEMETRY_HOST` /
 `SC_TELEMETRY_PORT` / `SC_TELEMETRY_PASSPHRASE`) apply to the live commands.
-`--sc-dir` / `SC_DIR` and `--channel` select the install for doctor and
-extract-schema.
+`--prefix` / `WINEPREFIX`, `--sc-dir` / `SC_DIR` and `--channel` select the
+install for doctor and extract-schema.
+
+Recordings: v2 JSONL may include base64 protobuf bytes (`--raw`) so old
+captures can be re-decoded after codec fixes. `--redact` strips
+`uec_balance` (the only account-identifying field in the 4.10.3 stream)
+so a file can be shared. v1 files still replay. Gzip is used automatically
+when the path ends in `.gz` (about 30× smaller on ship frames). Ctrl+C /
+SIGTERM print `wrote N frames` and exit.
 
 ## Schema: why this library ships no `.proto` files
 
@@ -192,27 +206,39 @@ serves the same frames over gRPC so you can test a client without Star Citizen.
 ## Data model
 
 All models are plain, typed dataclasses in `sc_telemetry.models`. **Every
-field is provisional** and may change as the game's schema evolves. Every
-field defaults to `None`, which means "not reported in this frame". That is
-different from a reported `0` or `False`. Enum-like values are plain strings
-using the schema's names (for example `"ACTOR_LOCOMOTION_STATE_SEATED"`), so
-unknown future values are kept as-is.
+field is provisional** and may change as the game's schema evolves.
 
-| Category | Model(s) | Examples of reported data |
+**proto3 presence (4.10.3 LIVE):** when a *parent message* is present,
+implicit scalars that were omitted on the wire decode as proto3 defaults
+(`False` / `0` / `""` / `_UNSPECIFIED`). `None` is kept for proto3
+`optional` scalars (`gear`, `vtol`, `transformation`) and for nested
+messages that were not sent. An optional message can arrive empty (for
+example `g_meter {}` with the engines off) — that is an instance with
+default scalars, distinct from `None`.
+
+Enum-like values are plain strings using the schema's names. Unknown
+future values are kept as-is.
+
+| Category | Model(s) | Units / notes (4.10.3 LIVE) |
 |---|---|---|
-| Player | `ActorFrame` (`vitals`, `state`, `environment`) | health, oxygen, hunger, thirst, body temperature, heart rate, gravity, pressure, intoxication, on foot / EVA / seated, crew role, seat, UEC balance, outside temperature, radiation, breathable air |
-| Ship | `VehicleFrame` → `VehicleState` | name, class, manufacturer, type, lights, doors, warning lights, power per subsystem, shields and faces, master mode, landed / gear / VTOL, flight-assist settings, speed, fuel, G-meter, boost, altitude, vertical speed, heading |
-| Weapons | `WeaponsFrame` | fire preset, each weapon powered / ready, countermeasure counts |
-| Events | `EventsFrame` → `GameEvent` | spawn, death, downed, respawn, entering or leaving a seat |
-| Force feedback | `ForceFeedbackFrame` | stick resistance and damping per axis, gunfire, stick shaker |
+| Player | `ActorFrame` | health / hunger / thirst 0..100; oxygen 0..1 (`oxygen_percent`); body temperature °C (`max` reported 100); heart rate bpm; gravity in g; pressure ~1.0 (likely atm) |
+| Seat | `ActorState` | `locomotion`, `crew_role`, `seat_name` (entity-id suffix, per-session). After leaving a seat, locomotion/seat_name lag ~5 s; use `is_seated()` / `in_vehicle()` |
+| Environment | `ActorEnvironment` | outside temperature °C, radiation, breathable, pressure |
+| Ship | `VehicleState` | `name` has a per-session entity id; `class_name` does not. Speed m/s. Heading 0..360 (north may be 360; `heading_normalized` maps that to 0). Hydrogen fuel fraction, omitted while engines off. `altitude` is `FLT_MAX` on every 4.10.3 vehicle frame — use `reported_altitude` (falls back to radar). |
+| 5.0-only | `shields`, `health`, `master_mode` | Absent on 4.10.3 LIVE. 5.0 also adds action RPCs. |
+| Weapons | `WeaponsFrame` | preset, per-weapon power/ready (entity-id suffix on `name`) |
+| Events | `GameEvent` | spawn, death, downed, respawn, `ACTOR_ENTER_SEAT` / `ACTOR_LEAVE_SEAT` |
+| Force feedback | `ForceFeedbackFrame` | stick resistance/damping, gunfire, stick shaker |
 | Turret | `TurretFrame` | turret light-amplification flag |
 
-Each frame is a full snapshot, not a delta. `vehicle` and `weapons` are absent
-when the player is not in a vehicle. proto3 omits default scalars on the wire,
-so a reported `false`/`0` may arrive as `None`.
+Each frame is a full snapshot, not a delta. `vehicle` and `weapons` are
+absent when the player is not in a vehicle.
 
-Helpers: `strip_entity_id()`, `is_absent_altitude()` (the `FLT_MAX` sentinel),
-`TelemetryFrame.to_dict()` / `from_dict()`.
+Helpers: `strip_entity_id()`, `entity_id()`, `is_absent_altitude()`,
+`short_enum_label()`, `is_seated()` / `in_vehicle()` /
+`OccupancyTracker`, `HoldDebouncer` (annunciators such as `prox` flicker),
+`TelemetryFrame.to_dict()` / `from_dict()`. Unknown protobuf tags are
+kept on `unknown_fields` at every nesting level and survive recordings.
 
 ### Known gaps
 
@@ -221,12 +247,26 @@ targets, scan results, or location and shard data. 4.10 LIVE has no
 `TriggerGameAction`. 5.0 adds shields, hull health and master mode on the
 vehicle, plus the action RPCs.
 
+## Updating
+
+From an existing editable install on the PR branch (fish, Linux):
+
+```fish
+cd ~/Projects/sc-telemetry
+git fetch origin
+git checkout cursor/python-telemetry-client-f5fc
+git pull origin cursor/python-telemetry-client-f5fc
+source .venv/bin/activate.fish
+pip install -e ".[grpc]"
+sc-telemetry --version   # 0.2.0
+```
+
 ## Development
 
 ```bash
 python -m venv .venv
 . .venv/bin/activate
-pip install -e ".[grpc]" pytest ruff build twine
+pip install -e ".[dev,grpc]" build twine
 ruff check . && ruff format --check .
 pytest -q
 python -m build && twine check dist/*

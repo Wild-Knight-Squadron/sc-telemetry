@@ -12,7 +12,12 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from .config import METHOD_LIST, METHOD_STREAM, METHOD_TRIGGER, TelemetryConfig
-from .exceptions import ActionsDisabled, ActionsUnsupported, TelemetryError
+from .exceptions import (
+    ActionsDisabled,
+    ActionsUnsupported,
+    TelemetryDecodeError,
+    TelemetryError,
+)
 from .models import ActionResult, TelemetryFrame, TriggerableAction, TriggerGameActionStatus
 from .wire import (
     decode_list_actions_response,
@@ -28,6 +33,7 @@ log = logging.getLogger("sc_telemetry")
 OnSnapshot = Callable[[TelemetryFrame], None]
 OnEvent = Callable[[Any, TelemetryFrame], None]
 OnStatus = Callable[[str], None]
+OnDecodeError = Callable[[TelemetryDecodeError, bytes], None]
 
 
 def _grpc():
@@ -103,8 +109,10 @@ class TelemetryClient:
         self._event_cbs: list[OnEvent] = []
         self._connect_cbs: list[OnStatus] = []
         self._disconnect_cbs: list[OnStatus] = []
+        self._decode_error_cbs: list[OnDecodeError] = []
         self._stop = False
         self._actions_ok: bool | None = None
+        self.decode_errors = 0
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -143,6 +151,9 @@ class TelemetryClient:
     def on_disconnect(self, callback: OnStatus) -> None:
         self._disconnect_cbs.append(callback)
 
+    def on_decode_error(self, callback: OnDecodeError) -> None:
+        self._decode_error_cbs.append(callback)
+
     def _notify_snapshots(self, frame: TelemetryFrame) -> None:
         for cb in self._snapshot_cbs:
             cb(frame)
@@ -175,14 +186,23 @@ class TelemetryClient:
                 call = self._channel.unary_stream(  # type: ignore[union-attr]
                     METHOD_STREAM,
                     request_serializer=lambda _msg: b"",
-                    response_deserializer=decode_stream_response,
+                    response_deserializer=lambda blob: blob,
                 )
                 log.debug("connecting to telemetry at %s", self.config.target)
                 for cb in self._connect_cbs:
                     cb("connecting")
-                for frame in call(b"", metadata=self.config.metadata()):
+                for blob in call(b"", metadata=self.config.metadata()):
                     if self._stop:
                         return
+                    try:
+                        frame = decode_stream_response(blob)
+                    except TelemetryDecodeError as exc:
+                        self.decode_errors += 1
+                        log.warning("skipping undecodable telemetry frame (%s)", exc)
+                        for cb in self._decode_error_cbs:
+                            cb(exc, blob)
+                        continue
+                    frame.raw = blob
                     if not saw_frame:
                         saw_frame = True
                         delay = self.config.backoff_initial

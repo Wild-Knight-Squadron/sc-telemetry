@@ -52,6 +52,7 @@ class MockTelemetryServer:
         passphrase: str | None = None,
         frames: Callable[[], Iterable[TelemetryFrame]] | None = None,
         loop: bool = True,
+        junk: bytes | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -60,6 +61,7 @@ class MockTelemetryServer:
         self.passphrase = passphrase
         self._frames_factory = frames or (lambda: mock_stream(count=None if loop else 8))
         self.loop = loop
+        self.junk = junk
         self._server = None
         self.bound_port: int | None = None
         self.triggers: list[tuple[str, int | None]] = []
@@ -105,6 +107,8 @@ class MockTelemetryServer:
                     time.sleep(self.interval)
                 yield encode_stream_response(frame)
                 n += 1
+                if n == 1 and self.junk:
+                    yield self.junk
             if not self.loop or n == 0:
                 return
 
